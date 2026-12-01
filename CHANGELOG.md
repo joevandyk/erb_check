@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- `check` and `baseline` fail when Sorbet exits unsuccessfully without an error they can parse, instead of
+  reporting a clean app.
 - An app `helper_method` with a sorbet-runtime `sig` is read where it was written, not from sorbet-runtime's
   wrapper, so it is declared in the view context instead of including its module (which broke on
   `requires_ancestor`).

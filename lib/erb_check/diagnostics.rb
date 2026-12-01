@@ -123,8 +123,13 @@ module ErbCheck
              .gsub(/ErbCheck::Generated::T\h+/, "the template").gsub(/ErbCheck::Contexts::C\h+/, "the view context")
     end
 
+    # The file `erb_check check` adds to each Sorbet run to prove Sorbet checked the generated programs.
+    def self.canary?(path)
+      File.basename(path).match?(/\Aerb_check-canary-\d+\.rb\z/)
+    end
+
     def generated?(path)
-      path.start_with?("#{@config.output}/generated/")
+      path.start_with?("#{@config.output}/generated/") && !self.class.canary?(path)
     end
 
     def map_for(path)

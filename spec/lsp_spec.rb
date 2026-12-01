@@ -110,7 +110,7 @@ RSpec.describe ErbCheck::LSP do
     with_app(files) do |root|
       config = ErbCheck::Config.new(root, { "roots" => %w[app/views], "route_helper_modules" => [],
                                             "sorbet" => [sorbet_binary, "--silence-dev-message"] })
-      expect(config.sorbet_config_seeing_output).to eq(["--no-config", "--dir", "."])
+      expect(config.sorbet_config_seeing_output).to eq([["--no-config", "--dir", "."], ["sorbet/erb_check/", "/sorbet/erb_check"]])
       FileUtils.mkdir_p(config.output_path)
       File.write(config.output_path("snapshot.json"), JSON.generate(
         snapshot(controllers: [{ name: "WidgetsController", path: "widgets", actions: %w[show],
@@ -126,6 +126,16 @@ RSpec.describe ErbCheck::LSP do
                                                    "position" => at(1, 24))
       expect(hover.dig("contents", "value")).to include("Integer")
       expect(editor.finish).to eq(0)
+    end
+  end
+
+  it "drops only the --ignore patterns that hide the generated programs, however sorbet/config writes them" do
+    config = "--dir\n.\n--ignore=tmp/,sorbet/erb_check/\n--ignore=erb_check\n--ignore\n/sorbet/,vendor/\n--ignore=check\n" \
+             "--ignore=/generated/\n--parser=prism\n"
+    with_app("sorbet/config" => config) do |root|
+      seen = ErbCheck::Config.new(root, {}).sorbet_config_seeing_output
+      expect(seen).to eq([["--no-config", "--dir", ".", "--ignore=tmp/", "--ignore=vendor/", "--ignore=check",
+                           "--ignore=/generated/", "--parser=prism"], %w[sorbet/erb_check/ erb_check /sorbet/]])
     end
   end
 

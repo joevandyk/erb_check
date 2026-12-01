@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "digest"
+require "shellwords"
 require "yaml"
 
 module ErbCheck
@@ -48,6 +49,8 @@ module ErbCheck
       raise ArgumentError, ".erbcheck.yml: unknown keys #{unknown.join(', ')}" if unknown.any?
 
       @values = DEFAULTS.merge(values)
+      @values["sorbet"] = Shellwords.split(@values["sorbet"]) if @values["sorbet"].is_a?(String)
+      @values["output"] = @values["output"].chomp("/")
     end
 
     DEFAULTS.each_key { |key| define_method(key) { @values[key] } }
@@ -65,27 +68,39 @@ module ErbCheck
       Dir.glob(SNAPSHOT_SOURCES, base: app_root).sort.to_h { |file| [file, Digest::SHA256.file(path(file)).hexdigest] }
     end
 
-    # sorbet/config's arguments without its --ignore of the output directory, as arguments that replace the file.
-    # Sorbet's language server takes no file arguments and skips files under an ignored directory, so it must
-    # read the generated programs from the directory that sorbet/config keeps away from plain `srb tc`.
+    # sorbet/config's arguments without the --ignore patterns that hide the generated programs, as arguments that
+    # replace the file, and the patterns dropped. Sorbet's language server takes no file arguments and skips files
+    # under an ignored directory, so it must read the generated programs from the directory that sorbet/config
+    # keeps away from plain `srb tc`.
     def sorbet_config_seeing_output
       file = path("sorbet/config")
-      return [] if sorbet.include?("--no-config") || !File.exist?(file)
+      return [[], []] if sorbet.include?("--no-config") || !File.exist?(file)
 
-      ours = ->(pattern) { pattern.delete_prefix("/").chomp("/") == output.chomp("/") }
       args = File.readlines(file, chomp: true).map(&:strip).reject { |line| line.empty? || line.start_with?("#") }
       kept = []
+      dropped = []
       until args.empty?
         arg = args.shift
-        next if arg.start_with?("--ignore=") && ours.call(arg.delete_prefix("--ignore="))
-        if arg == "--ignore" && args.first && ours.call(args.first)
-          args.shift
-          next
-        end
+        value = if arg.start_with?("--ignore=") then arg.delete_prefix("--ignore=")
+                elsif arg == "--ignore" && args.first then args.shift
+                end
+        next kept << arg unless value
 
-        kept << arg
+        hiding, rest = value.split(",").partition { |pattern| ignores_output?(pattern) }
+        dropped.concat(hiding)
+        kept << "--ignore=#{rest.join(',')}" if rest.any?
       end
-      ["--no-config", *kept]
+      [["--no-config", *kept], dropped]
+    end
+
+    # Whether a Sorbet --ignore pattern hides the generated programs. Sorbet matches whole path components of a
+    # path relative to its input directory: anywhere in it, or at its start when the pattern begins with "/".
+    def ignores_output?(pattern)
+      generated = "/#{output}/generated/"
+      name = pattern.chomp("/")
+      return false if name.empty? || name == "/"
+
+      pattern.start_with?("/") ? generated.start_with?("#{name}/") : generated.include?("/#{name}/")
     end
 
     # Tapioca's route helper modules, when the app has their RBI.

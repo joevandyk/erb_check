@@ -3,15 +3,19 @@
 ## 0.1.0 (2026-12-01)
 
 - `check` and `baseline` name the generated files to Sorbet, so `sorbet/config` can ignore `sorbet/erb_check/`,
-  and fail when Sorbet doesn't report a deliberate error erb_check adds to every run, instead of passing
-  templates Sorbet never saw. `lsp` reads `sorbet/config` without that ignore.
-- A partial without strict locals gets the local an object or collection render gives it (`post`,
-  `post_counter`, `post_iteration` in `_post`), so a scaffold's `render @post` partial checks clean.
+  and fail when Sorbet doesn't report a type erb_check reveals in every run, instead of passing templates
+  Sorbet never saw. They read Sorbet's output the same way whatever `--error-url-base` sorbet/config sets.
+  `lsp` reads `sorbet/config` without the `--ignore` patterns that would hide the generated programs.
+- A partial without strict locals that no literal render reaches gets the local an object or collection
+  render gives it (`post`, `post_counter`, `post_iteration` in `_post`), so a scaffold's `render @post`
+  partial checks clean. A partial with literal callers gets only the locals they pass.
+- `.erbcheck.yml` takes `sorbet:` as a string as well as a list, and `output:` with a trailing slash.
 - `check` says when controllers, helpers, mailers, components or routes changed since the snapshot.
 - `report` lists each render call it couldn't follow, at its file and line.
 - Template errors leave out Sorbet's autocorrect offers; erb_check's own codes print as `[ERB1001]`.
 - Strict locals are read with the installed Rails' pattern; CI runs against Rails 7.1, 7.2, 8.0 and 8.1.
 - A missing `sorbet/config` gets a message naming `tapioca init`; `--help` and `--version` exit 0.
+- The gem supports Rails 7.1 to 8.x (`actionpack`/`actionview` `< 9`).
 - `check` and `baseline` fail when Sorbet exits unsuccessfully without an error they can parse, instead of
   reporting a clean app.
 - An app `helper_method` with a sorbet-runtime `sig` is read where it was written, not from sorbet-runtime's

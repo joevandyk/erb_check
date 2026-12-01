@@ -117,8 +117,15 @@ module ErbCheck
         @log.puts "erb_check lsp: #{changed.first}#{' and others' if changed.size > 1} changed since the snapshot; run `erb_check snapshot` and restart."
       end
 
-      stdin, stdout, stderr, wait = Open3.popen3(*@config.sorbet, *@config.sorbet_config_seeing_output, "--lsp",
-                                                 "--disable-watchman", chdir: @config.app_root)
+      config_args, dropped = @config.sorbet_config_seeing_output
+      if dropped.any?
+        @log.puts "erb_check lsp: Sorbet runs without sorbet/config's --ignore=#{dropped.join(',')} so it sees #{@config.output}/."
+      end
+      args = [*@config.sorbet, *config_args]
+      if (hiding = ignore_patterns(args).select { |p| @config.ignores_output?(p) }).any?
+        @log.puts "erb_check lsp: --ignore=#{hiding.join(',')} hides #{@config.output}/ from Sorbet, so templates won't be checked."
+      end
+      stdin, stdout, stderr, wait = Open3.popen3(*args, "--lsp", "--disable-watchman", chdir: @config.app_root)
       Thread.new { stderr.each_line { |line| @log.write(line) } }
       @server = Transport.new(stdout, stdin)
       main = Thread.current
@@ -144,6 +151,13 @@ module ErbCheck
     end
 
     private
+
+    def ignore_patterns(args)
+      args.each_with_index.flat_map do |arg, i|
+        value = arg.start_with?("--ignore=") ? arg.delete_prefix("--ignore=") : (args[i + 1] if arg == "--ignore")
+        value.to_s.split(",")
+      end
+    end
 
     # -- editor to Sorbet
 

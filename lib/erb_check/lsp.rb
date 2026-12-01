@@ -113,8 +113,13 @@ module ErbCheck
       @compiler.local_type_programs.each { |p| @programs[p.unit.generated] = p }
       @compiler.findings.clear
       @log.puts "erb_check lsp: #{@programs.size} programs from #{@templates.size} templates"
+      if (changed = @compiler.changed_since_snapshot).any?
+        @log.puts "erb_check lsp: #{changed.first}#{' and others' if changed.size > 1} changed since the snapshot; run `erb_check snapshot` and restart."
+      end
 
-      stdin, stdout, wait = Open3.popen2(*@config.sorbet, "--lsp", "--disable-watchman", chdir: @config.app_root)
+      stdin, stdout, stderr, wait = Open3.popen3(*@config.sorbet, *@config.sorbet_config_seeing_output, "--lsp",
+                                                 "--disable-watchman", chdir: @config.app_root)
+      Thread.new { stderr.each_line { |line| @log.write(line) } }
       @server = Transport.new(stdout, stdin)
       main = Thread.current
       reader = Thread.new do

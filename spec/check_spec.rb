@@ -150,6 +150,42 @@ RSpec.describe "erb_check check" do
     end
   end
 
+  it "gives a partial without strict locals the local an object or collection render passes it" do
+    app = files.merge(
+      "app/views/widgets/show.html.erb" => "<%= render featured_widget %>\n<%= render [featured_widget] %>\n",
+      "app/views/widgets/_widget.html.erb" => "<%= widget.count %> <%= widget_counter %> <%= widget_iteration %>\n<%= widgte %>\n",
+      "app/views/widgets/_line.html.erb" => "<%= item.count %>\n",
+      "app/views/gadgets/show.html.erb" => "<%= render 'shared/badge', widget: featured_widget %>\n" \
+                                           "<%= render partial: 'widgets/line', collection: [featured_widget], as: :item %>\n",
+    )
+    with_app(app) do |root|
+      diagnostics, _, _, output = check(root, app_snapshot)
+      widget = diagnostics.select { |d| d.path.start_with?("app/views/widgets/_widget", "app/views/widgets/_line") }
+
+      # The misspelled local is the control: the partial is checked, and only it fails.
+      expect(widget.map { |d| "#{d.path}:#{d.line} #{d.message}" }).to eq(
+        ["app/views/widgets/_widget.html.erb:2 Method `widgte` does not exist on `the template`"],
+      ), output
+    end
+  end
+
+  it "prints template errors without Sorbet's autocorrect offers, and erb_check's own codes in brackets" do
+    app = files.merge("app/views/widgets/show.html.erb" => "<%= featured_widget.cuont %>\n<%= featured_widget.name.upcase %>\n")
+    with_app(app) do |root|
+      diagnostics, _, _, output = check(root, app_snapshot)
+      shown = diagnostics.select { |d| d.path == "app/views/widgets/show.html.erb" }.map(&:to_s)
+
+      # The controls: Sorbet did offer autocorrects for both errors.
+      expect(output).to include("Use `-a` to autocorrect", "Replace with")
+      expect(shown.size).to eq(2)
+      expect(shown.first).to include("Method `cuont` does not exist on `Widget`", "Did you mean `count`?", "https://srb.help/7003")
+      expect(shown.join("\n")).not_to include("-a", "Replace with", "Autocorrect")
+    end
+    finding = ErbCheck::Diagnostics::Diagnostic.new(path: "a.html.erb", line: 1, column: nil, code: "ERB1001", message: "m",
+                                                     detail: "", contexts: [])
+    expect(finding.to_s).to eq("a.html.erb:1: m [ERB1001]")
+  end
+
   it "reports a clean app as clean" do
     clean = {
       "stubs.rbi" => STUBS, "app/controllers/widgets_controller.rb" => CONTROLLERS["app/controllers/widgets_controller.rb"],

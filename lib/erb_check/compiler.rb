@@ -72,6 +72,13 @@ module ErbCheck
       self
     end
 
+    # The snapshot's source files that have changed, appeared or gone since it was taken.
+    def changed_since_snapshot
+      recorded = @snapshot["sources"] or return []
+      current = @config.snapshot_sources
+      (recorded.keys | current.keys).reject { |file| recorded[file] == current[file] }.sort
+    end
+
     def template(path)
       @templates.find { |t| t.path == path }
     end
@@ -182,9 +189,20 @@ module ErbCheck
         else
           sets = context_usages.map(&:locals).compact.uniq
           sets = [[]] if sets.empty?
-          sets.map { |set| [context, controllers, set.grep(LOCAL_NAME) - KEYWORDS] }
+          sets.map { |set| (set + object_locals(template)).uniq.sort.grep(LOCAL_NAME) - KEYWORDS }.uniq
+              .map { |set| [context, controllers, set] }
         end
       end
+    end
+
+    # `render @post`, `render @posts` and `render partial: "post", collection:` give `_post` the local `post`, and a
+    # collection its counter and iteration. erb_check can't follow those calls, so every partial without strict
+    # locals gets them, untyped.
+    def object_locals(template)
+      return [] unless template.partial?
+
+      name = File.basename(template.name).delete_prefix("_")
+      [name, "#{name}_counter", "#{name}_iteration"]
     end
 
     def context_for(controller)

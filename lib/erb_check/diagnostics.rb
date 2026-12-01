@@ -14,7 +14,7 @@ module ErbCheck
 
       def to_s
         location = column ? "#{path}:#{line}:#{column + 1}" : "#{path}:#{line}"
-        text = "#{location}: #{message} https://srb.help/#{code}"
+        text = "#{location}: #{message} #{code.match?(/\A\d+\z/) ? "https://srb.help/#{code}" : "[#{code}]"}"
         text += "\n  (checked as #{contexts.first(3).join(', ')}#{' and others' if contexts.size > 3})" if contexts.size > 1
         detail.empty? ? text : "#{text}\n#{detail}"
       end
@@ -22,7 +22,8 @@ module ErbCheck
 
     HEADER = %r{\A(?<path>[^\s:][^:]*):(?<line>\d+): (?<message>.*?)(?: https://srb\.help/(?<code>\d+))?\z}
     SOURCE_LINE = /\A(\s*\d+\s*\|)(.*)\z/
-    COMPILER_FAILURE = "9999"
+    AUTOCORRECT = /\A\s*(?:Autocorrect: Use `-a` to autocorrect|\S+:\d+: (?:Replace with|Insert|Delete)\b)/
+    COMPILER_FAILURE = "ERB0002"
     UNREACHABLE = "7006"
 
     attr_reader :diagnostics, :error_count
@@ -54,11 +55,12 @@ module ErbCheck
 
     def map_block(block)
       header = block[:header]
-      path = header[:path]
+      # Sorbet prefixes "./" to the files it finds under `--dir .` when it's also given other inputs.
+      path = header[:path].delete_prefix("./")
       line = header[:line].to_i
       columns = caret_columns(block[:lines])
       message = normalize(header[:message])
-      detail = generated?(path) ? normalize(map_detail(block[:lines])) : block[:lines].join("\n")
+      detail = generated?(path) ? normalize(map_detail(block[:lines])) : block[:lines].map { |l| without_dot(l) }.join("\n")
       return Diagnostic.new(path:, line:, column: nil, code: header[:code], message:, detail:, contexts: []) unless generated?(path)
 
       unit = @units[path]
@@ -89,10 +91,12 @@ module ErbCheck
     end
 
     # Related locations ("Got X originating from: path:line:") move to their templates too; source excerpts
-    # of generated code are dropped.
+    # of generated code are dropped, and so are Sorbet's autocorrect offers, which erb_check can't apply.
     def map_detail(lines)
       lines.filter_map do |text|
-        next if text.match?(SOURCE_LINE) || text.match?(/\A\s*\^+\s*\z/)
+        next if text.match?(SOURCE_LINE) || text.match?(/\A\s*\^+\s*\z/) || text.match?(AUTOCORRECT)
+
+        text = without_dot(text.delete_suffix(" Use `-a` to autocorrect"))
 
         text.gsub(%r{(#{Regexp.escape(@config.output)}/generated/\S+?\.rb):(\d+)}) do
           generated, line = Regexp.last_match(1), Regexp.last_match(2).to_i
@@ -102,6 +106,8 @@ module ErbCheck
         end
       end.join("\n")
     end
+
+    def without_dot(line) = line.sub(%r{\A(\s*)\./}, '\1')
 
     def merge(list)
       list.group_by { |d| [d.path, d.line, d.column, d.code, d.message] }.map do |_, same|

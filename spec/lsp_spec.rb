@@ -24,11 +24,11 @@ RSpec.describe ErbCheck::LSP do
   class Editor
     attr_reader :root
 
-    def initialize(root, config)
+    def initialize(root, config, log: StringIO.new)
       @root = root
       client_in, @to_proxy = IO.pipe
       @from_proxy, client_out = IO.pipe
-      @proxy = Thread.new { ErbCheck::LSP.new(config, input: client_in, output: client_out, log: StringIO.new).run }
+      @proxy = Thread.new { ErbCheck::LSP.new(config, input: client_in, output: client_out, log:).run }
       @transport = ErbCheck::LSP::Transport.new(@from_proxy, @to_proxy)
       @inbox = Queue.new
       Thread.new { while (m = @transport.read) do @inbox << m end }
@@ -96,6 +96,35 @@ RSpec.describe ErbCheck::LSP do
       editor.notify("textDocument/didChange", "textDocument" => { "uri" => editor.uri(controller), "version" => 2 },
                                               "contentChanges" => [{ "text" => source.sub("Widget.new", "Object.new") }])
       expect(editor.diagnostics_for(template, &:empty?)).to eq([])
+      expect(editor.finish).to eq(0)
+    end
+  end
+
+  it "reads the generated programs from their directory when sorbet/config ignores it" do
+    files = {
+      "stubs.rbi" => STUBS_RBI,
+      "sorbet/config" => "--dir\n.\n# comment\n--ignore=sorbet/erb_check/\n--ignore\n/sorbet/erb_check\n",
+      "app/controllers/widgets_controller.rb" => "# typed: true\nclass WidgetsController < ActionController::Base\n  def show; end\nend\n",
+      "app/views/widgets/show.html.erb" => BROKEN,
+    }
+    with_app(files) do |root|
+      config = ErbCheck::Config.new(root, { "roots" => %w[app/views], "route_helper_modules" => [],
+                                            "sorbet" => [sorbet_binary, "--silence-dev-message"] })
+      expect(config.sorbet_config_seeing_output).to eq(["--no-config", "--dir", "."])
+      FileUtils.mkdir_p(config.output_path)
+      File.write(config.output_path("snapshot.json"), JSON.generate(
+        snapshot(controllers: [{ name: "WidgetsController", path: "widgets", actions: %w[show],
+                                 helper_methods: [%w[featured_widget Widget]] }]),
+      ))
+      editor = Editor.new(root, config)
+      editor.request("initialize", "processId" => nil, "rootUri" => "file://#{root}", "capabilities" => {})
+      editor.notify("initialized", {})
+
+      diagnostics = editor.diagnostics_for("app/views/widgets/show.html.erb", &:any?)
+      expect(diagnostics.map { |d| d["message"] }).to eq(["Method `cuont` does not exist on `Widget`"])
+      hover = editor.request("textDocument/hover", "textDocument" => { "uri" => editor.uri("app/views/widgets/show.html.erb") },
+                                                   "position" => at(1, 24))
+      expect(hover.dig("contents", "value")).to include("Integer")
       expect(editor.finish).to eq(0)
     end
   end

@@ -181,6 +181,9 @@ module ErbCheck
       usages = [RenderGraph::Usage.new(controller: @config.default_context, locals: nil, caller: "none")] if usages.empty?
       by_context = Hash.new { |h, k| h[k] = [] }
       usages.each { |u| by_context[[context_for(u.controller), template_ivars(template.path, source, u.controller)]] << u }
+      # Literal callers say which locals a partial gets. Without one, an object or collection render may be what
+      # reaches it.
+      implicit = usages.none?(&:locals) ? object_locals(template) : []
 
       by_context.flat_map do |(context, _ivars), context_usages|
         controllers = context_usages.map(&:controller).uniq.sort
@@ -189,15 +192,14 @@ module ErbCheck
         else
           sets = context_usages.map(&:locals).compact.uniq
           sets = [[]] if sets.empty?
-          sets.map { |set| (set + object_locals(template)).uniq.sort.grep(LOCAL_NAME) - KEYWORDS }.uniq
+          sets.map { |set| (set + implicit).uniq.sort.grep(LOCAL_NAME) - KEYWORDS }.uniq
               .map { |set| [context, controllers, set] }
         end
       end
     end
 
-    # `render @post`, `render @posts` and `render partial: "post", collection:` give `_post` the local `post`, and a
-    # collection its counter and iteration. erb_check can't follow those calls, so every partial without strict
-    # locals gets them, untyped.
+    # `render @post` and `render @posts` give `_post` the local `post`, and a collection its counter and iteration.
+    # erb_check can't follow those calls, so a partial no literal call reaches gets them, untyped.
     def object_locals(template)
       return [] unless template.partial?
 

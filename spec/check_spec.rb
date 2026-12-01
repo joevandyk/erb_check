@@ -169,6 +169,21 @@ RSpec.describe "erb_check check" do
     end
   end
 
+  it "gives a partial only the locals its literal callers pass, when every caller is literal" do
+    app = files.merge(
+      "app/views/widgets/show.html.erb" => "<%= render 'widgets/title' %>\n<%= render 'widgets/badge', label: 1 %>\n",
+      "app/views/widgets/_title.html.erb" => "<%= title.upcase %>\n",
+      "app/views/widgets/_badge.html.erb" => "<%= label %> <%= badge %>\n",
+    )
+    with_app(app) do |root|
+      diagnostics, _, _, output = check(root, app_snapshot)
+      shown = diagnostics.select { |d| d.path.match?(%r{widgets/_(title|badge)}) }.map { |d| "#{d.path}:#{d.line} #{d.message}" }
+
+      expect(shown).to contain_exactly("app/views/widgets/_title.html.erb:1 Method `title` does not exist on `the template`",
+                                       "app/views/widgets/_badge.html.erb:1 Method `badge` does not exist on `the template`"), output
+    end
+  end
+
   it "prints template errors without Sorbet's autocorrect offers, and erb_check's own codes in brackets" do
     app = files.merge("app/views/widgets/show.html.erb" => "<%= featured_widget.cuont %>\n<%= featured_widget.name.upcase %>\n")
     with_app(app) do |root|

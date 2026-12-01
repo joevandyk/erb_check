@@ -22,8 +22,9 @@ app/controllers/orders_controller.rb:40: Renders app/views/orders/_card.html.erb
   their types. A literal `render` that omits a required local, or passes one the template doesn't
   declare, is reported at the call. When the call is in a template, each value it passes is checked
   against the partial's `locals_sig` where the value is written.
-- **Partials without strict locals** get the locals their literal callers pass, plus the local an object or
-  collection render gives them (`post`, `post_counter` and `post_iteration` in `_post`), untyped.
+- **Partials without strict locals** get the locals their literal callers pass. A partial no literal call
+  reaches gets the locals an object or collection render would give it (`post`, `post_counter` and
+  `post_iteration` in `_post`), untyped.
 - **ViewComponent templates** run inside their component class, with its slot methods declared.
 - **Controller instance variables** get Sorbet's types when supported assignments and the effective
   callback chain establish them before rendering. Inherited actions, callback order and filters, skips,
@@ -165,7 +166,8 @@ python3 script/mutate.py      # breaks one rule at a time; every row must make a
 - Values passed from controllers and helpers, and to collections, aren't checked against `locals_sig` yet.
 - Sorbet doesn't narrow on `respond_to?(:helper)` or `defined?(local)`, so a guard written that way
   still reports the call. Declare the local with a default instead.
-- Render targets that aren't literal (`render @post`, `render partial: name`) can't be followed: a partial they
-  render is checked as its directory's controller, with untyped locals. Pin its controller in `contexts`.
+- Render targets that aren't literal (`render @post`, `render partial: name`) can't be followed. A partial only
+  they reach is checked as its directory's controller, with its object locals untyped; pin its controller in
+  `contexts`. A partial that also has a literal caller gets only the locals literal callers pass.
 - In the editor, who renders a template comes from the files on disk when the server started; a render
   call added since is picked up on restart.

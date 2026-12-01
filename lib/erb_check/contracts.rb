@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "action_view"
 require "prism"
 
 module ErbCheck
@@ -13,9 +14,9 @@ module ErbCheck
   # A declaration in the template wins over one in `.erbcheck.yml`'s `contracts`; one from config has no
   # offset, since no template bytes hold it.
   class Contracts
-    # Rails' own pattern (ActionView::Template::STRICT_LOCALS_REGEX), so a declaration counts here exactly
-    # when it counts at runtime.
-    STRICT_LOCALS = /\#\s+locals:\s+\((.*?)\)(?=\s*-?%>|\s*$)/m
+    # Rails' own pattern, so a declaration counts here exactly when it counts at runtime. Rails 8.1 reads a
+    # declaration across lines; earlier versions read one line.
+    STRICT_LOCALS = ::ActionView::Template::STRICT_LOCALS_REGEX
     LOCALS_SIG = /<%#\s+locals_sig:\s+(.*?)\s*-?%>/m
     TYPED = /<%#\s+typed:\s+(ignore|false|true|strict)\s*-?%>/
     IGNORE = /<%#\s+(?:erb_check|sorbet_view):\s+ignore\b(?:\s*--\s*(.*?))?\s*-?%>/m

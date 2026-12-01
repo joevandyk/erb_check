@@ -12,6 +12,7 @@ on:
 
 jobs:
   release:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -24,6 +25,7 @@ jobs:
         with:
           ruby-version: "3.4"
           bundler-cache: true
+      - run: bundle exec rspec
       - uses: rubygems/release-gem@2654a0fe0dc39725c07fe84d7fe863a084f2424e # v1.5.0
         with:
           owner: ${{ inputs.owner }}

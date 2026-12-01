@@ -22,7 +22,7 @@ module ErbCheck
     KEYWORDS = %w[alias and begin break case class def defined? do else elsif end ensure false for if in module next
                   nil not or redo rescue retry return self super then true undef unless until when while yield].freeze
 
-    attr_reader :units, :findings, :graph, :registry, :skipped, :programs_by_template, :local_type_programs
+    attr_reader :units, :findings, :graph, :registry, :skipped, :programs_by_template, :local_type_programs, :ivar_coverage
 
     def initialize(config)
       @config = config
@@ -40,10 +40,12 @@ module ErbCheck
       @skipped = {}
       @programs_by_template = {}
       @compiled = {}
+      @ivar_coverage = {}
     end
 
     def compile
       build_graph
+      @ivar_flow = IvarFlow.new(@config, @snapshot, @graph)
       out = @config.output_path("generated")
       FileUtils.rm_rf(out)
       @templates.each do |template|
@@ -57,6 +59,7 @@ module ErbCheck
       File.write(@config.output_path("contexts.rbi"), @registry.rbi)
       File.write(@config.output_path("slots.rbi"), slots_rbi)
       File.write(@config.output_path("units.json"), JSON.pretty_generate(@units.map(&:to_h)))
+      File.write(@config.output_path("ivars.json"), JSON.pretty_generate(@ivar_coverage))
       self
     end
 
@@ -73,6 +76,14 @@ module ErbCheck
       @templates.find { |t| t.path == path }
     end
 
+    # Ruby edits can change both callback execution and Sorbet's return types. The editor cannot boot
+    # a fresh snapshot of unsaved Ruby, so withdraw these facts until the next server start.
+    def forget_ivar_types
+      had_types = !@ivar_flow.nil?
+      @ivar_flow = nil
+      had_types
+    end
+
     # The programs for one template, from `source` (an editor's unsaved text, or the file). Who renders it
     # comes from the graph built from the files on disk.
     def programs(template, source = @sources.fetch(template.path))
@@ -87,7 +98,7 @@ module ErbCheck
       end
 
       check_callers(template, contracts)
-      plans(template, contracts).filter_map do |(context, controllers, locals)|
+      plans(template, contracts, source).filter_map do |(context, controllers, locals)|
         program(template, source, contracts, context:, controllers:, locals:, receiver: nil)
       end
     end
@@ -154,7 +165,7 @@ module ErbCheck
 
     # [context id, controllers, locals] for each program to generate. `locals` is nil for a template with
     # strict locals, whose own declaration is the parameter list.
-    def plans(template, contracts)
+    def plans(template, contracts, source)
       usages = @graph.usages(template.path)
       # Contexts guessed from a template nobody renders don't add to a template something real renders.
       usages = usages.reject(&:guessed) if usages.any? { |u| !u.guessed }
@@ -162,9 +173,9 @@ module ErbCheck
       usages = usages.select { |u| u.controller == pinned } if pinned
       usages = [RenderGraph::Usage.new(controller: @config.default_context, locals: nil, caller: "none")] if usages.empty?
       by_context = Hash.new { |h, k| h[k] = [] }
-      usages.each { |u| by_context[context_for(u.controller)] << u }
+      usages.each { |u| by_context[[context_for(u.controller), template_ivars(template.path, source, u.controller)]] << u }
 
-      by_context.flat_map do |context, context_usages|
+      by_context.flat_map do |(context, _ivars), context_usages|
         controllers = context_usages.map(&:controller).uniq.sort
         if contracts.strict_locals
           [[context, controllers, nil]]
@@ -208,7 +219,9 @@ module ErbCheck
     end
 
     def program(template, source, contracts, context:, controllers:, locals:, receiver:)
-      digest = Digest::SHA256.hexdigest([template.path, context, locals].inspect)[0, 12]
+      ivars = receiver ? {} : template_ivars(template.path, source, controllers.first)
+      reads, = ivar_nodes(template.path, source)
+      digest = Digest::SHA256.hexdigest([template.path, context, locals, ivars].inspect)[0, 12]
       generated = File.join(@config.output, "generated", "#{template.path}.#{digest}.rb")
       # One template's engine output is the same in every context; only the header differs.
       cached_source, result = @compiled[template.path]
@@ -223,8 +236,11 @@ module ErbCheck
         writer.synthetic("class ::#{receiver}\n  def __erbcheck_template_#{digest}(__erbcheck_buffer)\n")
         writer.synthetic("    @output_buffer = __erbcheck_buffer\n")
       else
-        header(writer, contracts, digest:, context:, controllers:, locals:)
+        header(writer, contracts, digest:, context:, controllers:, locals:, ivars:)
       end
+      @ivar_coverage[generated] = { "template" => template.path, "controllers" => controllers, "types" => ivars,
+                                  "read_names" => reads, "reads" => reads.size,
+                                  "typed_reads" => reads.count { |name| ivars.key?(name) } } unless receiver
       wraps = receiver ? [] : value_checks(template, source, controllers)
       writer.engine_output(result, wraps:).synthetic("\n  end\nend\n")
       Program.new(unit: Unit.new(template: template.path, context:, controllers: controllers.first(5), locals:, generated:),
@@ -235,11 +251,43 @@ module ErbCheck
       nil
     end
 
-    def header(writer, contracts, digest:, context:, controllers:, locals:)
+    def template_ivars(path, source, controller)
+      reads, writes = ivar_nodes(path, source)
+      (@ivar_flow&.types_for(path, controller) || {}).select do |name, _|
+        reads.include?(name) && !writes.include?(name) && name != "@output_buffer"
+      end
+    end
+
+    def ivar_nodes(path, source)
+      @ivar_nodes ||= {}
+      cached_source, result = @ivar_nodes[path]
+      return result if cached_source == source
+
+      reads = []
+      writes = []
+      visit = lambda do |node|
+        if node.is_a?(Prism::InstanceVariableReadNode)
+          reads << node.name.to_s
+        elsif node.class.name.start_with?("Prism::InstanceVariable") && node.respond_to?(:name)
+          writes << node.name.to_s
+        end
+        node.compact_child_nodes.each { |child| visit.call(child) }
+      end
+      visit.call(Prism.parse(::Herb.extract_ruby(source)).value)
+      @ivar_nodes[path] = [source, [reads, writes]]
+      [reads, writes]
+    end
+
+    def header(writer, contracts, digest:, context:, controllers:, locals:, ivars:)
       shown = controllers.first(3).join(", ")
       shown += " and #{controllers.size - 3} more" if controllers.size > 3
       writer.synthetic("# Rendered by #{shown.empty? ? 'no known caller' : shown}.\n")
       writer.synthetic("class ErbCheck::Generated::T#{digest} < ::ErbCheck::Contexts::#{context}\n")
+      unless ivars.empty?
+        writer.synthetic("  def initialize\n")
+        ivars.each { |name, type| writer.synthetic("    #{name} = T.let(T.unsafe(nil), #{type})\n") }
+        writer.synthetic("  end\n")
+      end
       span = contracts.strict_locals
       if (sig = contracts.locals_sig) && span
         names = contracts.params.map(&:name)

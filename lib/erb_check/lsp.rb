@@ -145,6 +145,9 @@ module ErbCheck
     def from_client(message)
       uri = message.dig("params", "textDocument", "uri")
       path = uri && template_path(uri)
+      if ruby_changed?(message, uri) && @compiler.forget_ivar_types
+        @texts.each { |template, text| sync(template, text.source) }
+      end
       return @server.write(message) unless path || uri&.end_with?(".erb")
 
       case message["method"]
@@ -157,6 +160,19 @@ module ErbCheck
       end
     end
 
+    def ruby_changed?(message, uri)
+      if message["method"] == "workspace/didChangeWatchedFiles"
+        return message.dig("params", "changes").to_a.any? { |change| change["uri"].match?(/\.(?:rb|rbi)\z/) }
+      end
+      return false unless uri&.match?(/\.(?:rb|rbi)\z/)
+      return true if message["method"] == "textDocument/didChange"
+      return false unless message["method"] == "textDocument/didOpen"
+
+      file = relative(uri)
+      file.nil? || !File.file?(@config.path(file)) ||
+        File.binread(@config.path(file)) != message.dig("params", "textDocument", "text").to_s.b
+    end
+
     # Recompiles a template from `text` and puts its programs in front of Sorbet. A program that no longer exists
     # (the template now opts out) is replaced by an empty file.
     def sync(path, text)
@@ -167,7 +183,8 @@ module ErbCheck
       failures = @compiler.findings.slice!(before..).select { |f| f.code == "ERB0001" && f.path == path }
       generated = programs.map { |p| p.unit.generated }
 
-      (@current.fetch(path, []) - generated).each do |gone|
+      removed = @current.fetch(path, []) - generated
+      removed.each do |gone|
         send_document(gone, "# typed: ignore\n")
         @found[path].delete(gone)
       end
@@ -176,6 +193,7 @@ module ErbCheck
         send_document(program.unit.generated, program.source)
       end
       @current[path] = generated
+      publish(path) unless removed.empty?
 
       own = failures.map { |f| own_diagnostic(f.message, f.code) }
       return if own == @own[path]

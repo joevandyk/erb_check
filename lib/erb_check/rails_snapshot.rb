@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "json"
+require "digest"
 
 module ErbCheck
   # What a booted app knows that its source doesn't say plainly: which formats Herb compiles, each controller's
@@ -80,10 +81,54 @@ module ErbCheck
           "prefixes" => klass._prefixes,
           "layout" => (klass._layout if klass._layout.is_a?(String)),
           "actions" => klass.abstract? ? [] : klass.action_methods.to_a.sort,
+          "ivar_flow" => ivar_metadata(klass),
           "helper_modules" => helper_modules(klass),
           "helper_methods" => klass._helper_methods.map(&:to_sym).uniq.sort.map { |name| helper_method(klass, name) },
         }
       end
+    end
+
+    # Use Rails' effective chain, after inheritance, prepend and skip rules have been applied. Never
+    # execute a callback or predicate. ActionFilter is Rails' normalized only/except condition; every
+    # other predicate remains conditional, including a conditional skip's inverted predicate.
+    def ivar_metadata(klass)
+      methods = (klass.instance_methods + klass.private_instance_methods + klass.protected_instance_methods).uniq
+      locations = methods.filter_map do |name|
+        method = klass.instance_method(name)
+        if defined?(::T::Utils)
+          method = ::T::Utils.signature_for_method(method)&.method || method
+        end
+        file, line = method.source_location
+        path = file && relative(file)
+        [name.to_s, [path, line]] if path && File.file?(file)
+      rescue StandardError
+        nil
+      end.to_h
+      callbacks = klass._process_action_callbacks.map do |callback|
+        conditions = %i[if unless].to_h do |kind|
+          values = callback.instance_variable_get("@#{kind}").map do |condition|
+            if condition.is_a?(::AbstractController::Callbacks::ActionFilter)
+              { "actions" => condition.instance_variable_get(:@actions).to_a.sort }
+            else
+              { "method" => (condition.to_s if condition.is_a?(Symbol)) }
+            end
+          end
+          [kind.to_s, values]
+        end
+        conditions.merge("kind" => callback.kind.to_s,
+                         "method" => (callback.filter.to_s if callback.filter.is_a?(Symbol)))
+      end
+      @source_digests ||= {}
+      owner_files = klass.ancestors.filter_map do |owner|
+        file = Object.const_source_location(owner.name)&.first if owner.name
+        relative(file) if file
+      rescue NameError
+        nil
+      end
+      sources = (locations.values.map(&:first) + owner_files).uniq.to_h do |path|
+        [path, @source_digests[path] ||= Digest::SHA256.file(File.join(@root, path)).hexdigest]
+      end
+      { "methods" => locations, "callbacks" => callbacks, "sources" => sources }
     end
 
     # Named modules in the controller's helper chain, outermost last. Each controller's own

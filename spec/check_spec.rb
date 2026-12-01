@@ -1,0 +1,188 @@
+# frozen_string_literal: true
+
+require "spec_helper"
+
+# End to end on a small app with real Sorbet: planted mistakes are reported at the template's own line and
+# column, the same code written correctly is not, and each template is checked in the contexts that reach it.
+RSpec.describe "erb_check check" do
+  STUBS = <<~RBI
+    # typed: true
+    module ActionView; class Base; def render(*args, **kwargs, &blk); end; end; end
+    module ActionController; class Base; def render(*args, **kwargs, &blk); end; end; end
+    class Widget
+      sig { returns(T.nilable(String)) }
+      def name; end
+      sig { returns(Integer) }
+      def count; end
+    end
+    module WidgetsHelper
+      sig { params(widget: Widget).returns(String) }
+      def widget_title(widget); end
+    end
+  RBI
+
+  CONTROLLERS = {
+    "app/controllers/widgets_controller.rb" => <<~RUBY,
+      # typed: true
+      class WidgetsController < ActionController::Base
+        def show; end
+        def legacy
+          render partial: "widgets/legacy", locals: { widget: Widget.new, note: "x" }
+        end
+      end
+    RUBY
+    "app/controllers/gadgets_controller.rb" => <<~RUBY,
+      # typed: true
+      class GadgetsController < ActionController::Base
+        def show; end
+      end
+    RUBY
+  }.freeze
+
+  def app_snapshot
+    snapshot(
+      controllers: [
+        { name: "WidgetsController", path: "widgets", actions: %w[show legacy], helper_modules: ["WidgetsHelper"],
+          helper_methods: [["featured_widget", "Widget"], ["admin?", "T::Boolean"]] },
+        { name: "GadgetsController", path: "gadgets", actions: %w[show], helper_modules: ["WidgetsHelper"],
+          helper_methods: [["featured_widget", "Widget"]] },
+      ],
+      components: [{ "name" => "CardComponent", "file" => "app/components/card_component.rb",
+                     "templates" => ["app/components/card_component.html.erb"],
+                     "slot_methods" => [{ "name" => "header", "parameters" => [] }, { "name" => "header?", "parameters" => [] },
+                                        { "name" => "with_header", "parameters" => [%w[rest args], %w[block block]] }] }],
+    )
+  end
+
+  def files
+    CONTROLLERS.merge(
+      "stubs.rbi" => STUBS,
+      "app/components/card_component.rb" => "# typed: true\nclass CardComponent\n  TITLE = \"Cards\"\nend\n",
+      "app/components/card_component.html.erb" => <<~ERB,
+        <div>
+          <%= TITLE %><% if header? %><%= header %><% end %>
+          <%= footer? %>
+        </div>
+      ERB
+      "app/views/widgets/show.html.erb" => <<~ERB,
+        <h1><%= featured_widget.name&.upcase %></h1>
+        <%= featured_widget.name.upcase %>
+        <%= widget_title %>
+        <%= widget_title(featured_widget) %>
+        <%= render "shared/badge", widget: featured_widget %>
+        <%= render "widgets/card", widget: featured_widget %>
+        <%= render "widgets/card", compact: true %>
+      ERB
+      "app/views/gadgets/show.html.erb" => <<~ERB,
+        <%= render "shared/badge", widget: featured_widget %>
+      ERB
+      "app/views/shared/_badge.html.erb" => <<~ERB,
+        <%# locals: (widget:) -%>
+        <span><%= widget.count + 1 %></span>
+        <%= admin? %>
+      ERB
+      "app/views/widgets/_card.html.erb" => <<~ERB,
+        <%# locals: (widget:, compact: false) -%>
+        <%# locals_sig: widget: Widget, compact: T::Boolean %>
+        <p class="<%= compact ? 'small' : 'big' %>"><%= widget.count.succ %></p>
+        <%= widget.misspelled %>
+      ERB
+      "app/views/widgets/_legacy.html.erb" => <<~ERB,
+        <%= note %> <%= widget.count %>
+        <%= missing_local %>
+      ERB
+    )
+  end
+
+  # "path:line:column" of the n-th occurrence of `token` on that template line, 1-based column.
+  def at(files, path, line, token, occurrence: 0)
+    text = files.fetch(path).lines[line - 1]
+    column = -1
+    (occurrence + 1).times { column = text.index(token, column + 1) }
+    "#{path}:#{line}:#{column + 1}"
+  end
+
+  it "reports planted mistakes at their template line and column, in the contexts that reach them" do
+    app = files
+    with_app(app) do |root|
+      diagnostics, findings, compiler, output = check(root, app_snapshot)
+      lines = diagnostics.map { |d| "#{d.path}:#{d.line}:#{d.column&.+(1)} #{d.message}" }
+      puts lines if ENV["SHOW"]
+
+      expect(lines).to include(
+        "#{at(app, 'app/views/widgets/show.html.erb', 2, 'upcase')} Method `upcase` does not exist on `NilClass` component of `T.nilable(String)`",
+        "#{at(app, 'app/views/widgets/show.html.erb', 3, 'widget_title')} Not enough arguments provided for method `WidgetsHelper#widget_title`. Expected: `1`, got: `0`",
+        "#{at(app, 'app/views/widgets/_card.html.erb', 4, 'misspelled')} Method `misspelled` does not exist on `Widget`",
+        "#{at(app, 'app/views/widgets/_legacy.html.erb', 2, 'missing_local')} Method `missing_local` does not exist on `the template`",
+        "#{at(app, 'app/components/card_component.html.erb', 3, 'footer?')} Method `footer?` does not exist on `CardComponent`",
+        "#{at(app, 'app/views/shared/_badge.html.erb', 3, 'admin?')} Method `admin?` does not exist on `the template`",
+      )
+      # admin? is a helper only WidgetsController has, so the shared badge fails in GadgetsController's context.
+      expect(diagnostics.find { |d| d.path == "app/views/shared/_badge.html.erb" }.contexts).to eq(["GadgetsController"])
+      expect(compiler.units.count { |u| u.template == "app/views/shared/_badge.html.erb" }).to eq(2)
+      expect(findings).to eq(["app/views/widgets/show.html.erb:7: Renders app/views/widgets/_card.html.erb without required locals widget [ERB1001]"])
+      # The correct twin of each mistake passes: nil-safe call, helper with its argument, typed locals, a
+      # component's constant and slot, and the legacy partial's locals from its caller.
+      expect(lines.join("\n")).not_to match(%r{show\.html\.erb:[14]:|_card\.html\.erb:3:|_badge\.html\.erb:2:|card_component\.html\.erb:2:|_legacy\.html\.erb:1:})
+      expect(diagnostics.size).to eq(6), output
+    end
+  end
+
+  it "checks the values a template passes against the partial's locals_sig, where it passes them" do
+    app = files.merge("app/views/gadgets/show.html.erb" => <<~ERB)
+      <%= render "widgets/card", widget: featured_widget.count, compact: "yes" %>
+      <%= render "widgets/card", widget: featured_widget, compact: true %>
+      <%= render "shared/badge", widget: 1 %>
+      <% [featured_widget].each do |w| %><%= render "widgets/card", widget: w %><% end %>
+      <%= render partial: "widgets/card", collection: [1], as: :widget %>
+    ERB
+    with_app(app) do |root|
+      diagnostics, _, _, output = check(root, app_snapshot)
+      gadgets = diagnostics.select { |d| d.path == "app/views/gadgets/show.html.erb" }
+      puts gadgets if ENV["SHOW"]
+
+      expect(gadgets.map { |d| "#{d.path}:#{d.line}:#{d.column + 1}" }).to contain_exactly(
+        at(app, "app/views/gadgets/show.html.erb", 1, "featured_widget"), at(app, "app/views/gadgets/show.html.erb", 1, '"yes"'),
+      ), output
+      expect(gadgets.map(&:message)).to all(match(/Expected `(Widget|T::Boolean)` but found `(Integer|String\("yes"\))` for argument `(widget|compact)`/))
+      # The partial's own checks still run, once.
+      expect(diagnostics.count { |d| d.path == "app/views/widgets/_card.html.erb" }).to eq(1)
+    end
+  end
+
+  it "reports a clean app as clean" do
+    clean = {
+      "stubs.rbi" => STUBS, "app/controllers/widgets_controller.rb" => CONTROLLERS["app/controllers/widgets_controller.rb"],
+      "app/views/widgets/show.html.erb" => "<%= featured_widget.count + 1 %>\n<%= render 'widgets/legacy', widget: featured_widget, note: 1 %>\n",
+      "app/views/widgets/_legacy.html.erb" => "<%= note %> <%= widget.count %>\n"
+    }
+    with_app(clean) do |root|
+      diagnostics, findings, _, output = check(root, app_snapshot)
+
+      expect(diagnostics).to be_empty, output
+      expect(findings).to be_empty
+    end
+  end
+
+  it "treats an error in generated code as erb_check's failure, which the baseline won't hide" do
+    with_app("app/views/widgets/show.html.erb" => "<%= x %>\n") do |root|
+      config = ErbCheck::Config.new(root, {})
+      generated = "sorbet/erb_check/generated/app/views/widgets/show.html.erb.abc.rb"
+      FileUtils.mkdir_p(File.join(root, File.dirname(generated)))
+      File.write(File.join(root, generated), "# typed: true\nclass ErbCheck::Generated::Tabc < ::ErbCheck::Contexts::C1\nend\n")
+      File.write(File.join(root, "#{generated}.map.json"),
+                 JSON.generate(template: "app/views/widgets/show.html.erb", generated:, segments: []))
+      diagnostics = ErbCheck::Diagnostics.new(config).parse(<<~OUT).diagnostics
+        #{generated}:2: Unable to resolve constant `C1` https://srb.help/5002
+             2 |class ErbCheck::Generated::Tabc < ::ErbCheck::Contexts::C1
+                                                                       ^^
+        Errors: 1
+      OUT
+
+      expect(diagnostics.map { |d| [d.path, d.code] }).to eq([["app/views/widgets/show.html.erb", ErbCheck::Diagnostics::COMPILER_FAILURE]])
+      baseline = ErbCheck::Baseline.new(File.join(root, "baseline.json"))
+      expect(baseline.write(diagnostics, ->(_) { "" })).to eq(0)
+      expect(baseline.compare(diagnostics, ->(_) { "" }).first.size).to eq(1)
+    end
+  end
+end

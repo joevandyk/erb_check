@@ -1,0 +1,171 @@
+# frozen_string_literal: true
+
+require "json"
+
+module ErbCheck
+  # What a booted app knows that its source doesn't say plainly: which formats Herb compiles, each controller's
+  # and mailer's lookup prefixes, layout, helper chain and helper_methods, and each component's sidecar
+  # templates and slot methods. Taken once with `erb_check snapshot`; compiling templates never boots Rails.
+  class RailsSnapshot
+    FORMATS = %w[html turbo_stream text js json xml css].freeze
+
+    def self.capture(root = ::Rails.root.to_s)
+      ::Rails.application.eager_load!
+      new(root).to_h
+    end
+
+    def initialize(root)
+      @root = root.to_s
+    end
+
+    def to_h
+      {
+        "version" => 1,
+        "erb_check" => VERSION,
+        "rails" => ::Rails.version,
+        "herb_formats" => herb_formats,
+        "view_paths" => view_paths,
+        "routed_controllers" => routed_controllers,
+        "controllers" => controllers,
+        "components" => components,
+      }
+    end
+
+    private
+
+    # The formats the app compiles with Herb, found by compiling a probe with its real handler.
+    def herb_formats
+      handler = ::ActionView::Template::Handlers::ERB.new
+      probe = "<p>\n<%= value %>\n</p>\n"
+      FORMATS.select do |format|
+        template = ::ActionView::Template.new(probe, "probe", handler, locals: [], format: format.to_sym)
+        handler.call(template, probe) ==
+          Backends.compile(probe, format:, herb_formats: [format], filename: "probe").src
+      end
+    end
+
+    # controller_paths the app's routes (and its engines' routes) send requests to.
+    def routed_controllers
+      route_sets = [::Rails.application.routes]
+      seen = []
+      paths = []
+      until route_sets.empty?
+        set = route_sets.shift
+        next if seen.include?(set)
+
+        seen << set
+        set.routes.each do |route|
+          paths << route.defaults[:controller] if route.defaults[:controller]
+          app = route.app.respond_to?(:app) ? route.app.app : route.app
+          route_sets << app.routes if app.respond_to?(:routes) && app.routes.is_a?(::ActionDispatch::Routing::RouteSet)
+        end
+      end
+      paths.uniq.sort
+    end
+
+    def view_paths
+      ::ActionController::Base.view_paths.map(&:to_s).filter_map { |path| relative(path) }
+    end
+
+    def controllers
+      bases = [::ActionController::Base]
+      bases << ::ActionMailer::Base if defined?(::ActionMailer::Base)
+      bases.flat_map { |base| [base, *base.descendants] }.uniq.select(&:name).sort_by(&:name).map do |klass|
+        {
+          "name" => klass.name,
+          "kind" => klass <= ::ActionController::Base ? "controller" : "mailer",
+          "superclass" => klass.superclass.name,
+          "abstract" => klass.abstract?,
+          "controller_path" => klass.controller_path,
+          "prefixes" => klass._prefixes,
+          "layout" => (klass._layout if klass._layout.is_a?(String)),
+          "actions" => klass.abstract? ? [] : klass.action_methods.to_a.sort,
+          "helper_modules" => helper_modules(klass),
+          "helper_methods" => klass._helper_methods.map(&:to_sym).uniq.sort.map { |name| helper_method(klass, name) },
+        }
+      end
+    end
+
+    # Named modules in the controller's helper chain, outermost last. Each controller's own
+    # `<Controller>::HelperMethods` module only carries its helper_methods, which are listed separately.
+    def helper_modules(klass)
+      klass._helpers.ancestors.reverse.filter_map do |mod|
+        next if mod.is_a?(Class) || mod.name.nil?
+        next if mod.name.end_with?("::HelperMethods") && mod.name != "ActionController::Base::HelperMethods"
+
+        mod.name
+      end
+    end
+
+    def helper_method(klass, name)
+      target = klass.instance_method(name) if klass.method_defined?(name) || klass.private_method_defined?(name)
+      return { "name" => name.to_s, "parameters" => nil } unless target
+
+      owner = target.owner
+      file = target.source_location&.first
+      {
+        "name" => name.to_s,
+        "owner" => owner.name,
+        "owner_is_module" => !owner.is_a?(Class),
+        "in_app" => !file.nil? && in_app?(file),
+        "parameters" => target.parameters.map { |kind, param| [kind.to_s, param&.to_s] },
+        "signature" => signature(target),
+      }
+    end
+
+    def components
+      return [] unless defined?(::ViewComponent::Base)
+
+      ::ViewComponent::Base.descendants.select(&:name).sort_by(&:name).filter_map do |klass|
+        next unless klass.identifier && in_app?(klass.identifier)
+
+        {
+          "name" => klass.name,
+          "file" => relative(klass.identifier),
+          "templates" => klass.sidecar_files(["erb"]).filter_map { |path| relative(path) }.sort,
+          "slot_methods" => slot_methods(klass),
+        }
+      end
+    end
+
+    # The methods ViewComponent defined for the component's slots: readers on GeneratedSlotMethods, setters
+    # on the class.
+    def slot_methods(klass)
+      return [] if klass.registered_slots.empty?
+
+      readers = klass.const_get(:GeneratedSlotMethods, false)
+      methods = readers.instance_methods(false).map { |name| readers.instance_method(name) }
+      methods += klass.instance_methods(false).map { |name| klass.instance_method(name) }.select do |method|
+        method.source_location&.first&.end_with?("view_component/slotable.rb")
+      end
+      methods.sort_by(&:name).map do |method|
+        { "name" => method.name.to_s, "parameters" => method.parameters.map { |kind, param| [kind.to_s, param&.to_s] } }
+      end
+    end
+
+    # A sorbet-runtime signature as type strings, when the method has one.
+    def signature(method)
+      return unless defined?(::T::Utils) && ::T::Utils.respond_to?(:signature_for_method)
+
+      sig = ::T::Utils.signature_for_method(method)
+      return unless sig
+
+      params = sig.arg_types.to_h { |name, type| [name.to_s, type.to_s] }
+      sig.kwarg_types.each { |name, type| params[name.to_s] = type.to_s }
+      params[sig.rest_name.to_s] = sig.rest_type.to_s if sig.rest_name
+      params[sig.keyrest_name.to_s] = sig.keyrest_type.to_s if sig.keyrest_name
+      params[sig.block_name.to_s] = sig.block_type.to_s if sig.block_name
+      { "params" => params, "returns" => sig.return_type.to_s }
+    rescue StandardError
+      nil
+    end
+
+    def in_app?(file)
+      file.start_with?("#{@root}/") && !file.start_with?("#{@root}/vendor/")
+    end
+
+    def relative(path)
+      path.delete_prefix("#{@root}/") if in_app?(path.to_s) || path.to_s.start_with?("#{@root}/app/")
+    end
+  end
+end

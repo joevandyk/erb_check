@@ -1,0 +1,137 @@
+# erb_check
+
+Sorbet type-checks Ruby files but not the Ruby in your ERB templates, and it won't
+([sorbet#8148](https://github.com/sorbet/sorbet/issues/8148)). erb_check compiles each template the way
+Rails does, runs Sorbet over the result with the rest of your app, and reports each error at the
+template's own line and column:
+
+```
+app/views/orders/_summary.html.erb:12:7: Method `totl` does not exist on `Order` https://srb.help/7003
+app/views/admin/_nav.html.erb:161:38: Method `has_role?` does not exist on `NilClass` component of `T.nilable(User)` https://srb.help/7003
+app/controllers/orders_controller.rb:40: Renders app/views/orders/_card.html.erb without required locals order [ERB1001]
+```
+
+## What it checks
+
+- **Each template as the view its controllers really give it.** A snapshot of your booted app records
+  every controller's helper modules, route helpers and `helper_method`s, inherited ones included.
+  erb_check follows your literal `render` calls the way Rails resolves them, so a partial rendered by
+  two controllers is checked against both, and a helper only one of them has is an error in the other.
+- **Strict locals as keyword arguments.** `<%# locals: (order:, compact: false) -%>` becomes the
+  method's parameters. Add `<%# locals_sig: order: ::Order, compact: T::Boolean %>` and Sorbet checks
+  their types. A literal `render` that omits a required local, or passes one the template doesn't
+  declare, is reported at the call. When the call is in a template, each value it passes is checked
+  against the partial's `locals_sig` where the value is written.
+- **Partials without strict locals** get the locals their literal callers pass.
+- **ViewComponent templates** run inside their component class, with its slot methods declared.
+- **Output identical to Rails.** Templates compile with Rails' own Erubi handler, or with Herb for the
+  formats your app compiles with Herb, byte for byte.
+
+Locals without a `locals_sig` are `T.untyped`, and so are controller instance variables. Sorbet checks
+calls on what it can type: helpers, constants, typed locals, and chains from typed methods.
+
+## Requirements
+
+Rails 7.1 or later, Sorbet and Tapioca (for your gems' and models' RBIs), and Herb 0.11.
+
+## Setup
+
+```ruby
+# Gemfile
+group :development, :test do
+  gem "erb_check", github: "joevandyk/erb_check", require: false
+end
+```
+
+```sh
+bundle exec erb_check snapshot   # boots the app once; rerun when controllers, helpers or components change
+bundle exec erb_check check      # compiles templates, runs Sorbet, reports new template errors (--all: every one)
+bundle exec erb_check baseline   # records today's template errors, so `check` fails only on new ones
+bundle exec erb_check report     # what was checked, and the render calls erb_check couldn't follow
+bundle exec erb_check lsp        # language server for your editor (below)
+```
+
+The generated code, snapshot and RBIs go to `sorbet/erb_check/`; add it to `.gitignore`. Commit
+`.erbcheck-baseline.json`. In CI, run `tapioca gem`, `tapioca dsl`, `erb_check snapshot` and then
+`erb_check check`, which exits non-zero on new template errors or any Sorbet error elsewhere.
+
+## In your editor
+
+`erb_check lsp` runs Sorbet's language server and stands in front of it, so point your editor's Ruby
+*and* ERB files at it in place of `srb tc --lsp`. Ruby files behave exactly as under Sorbet. In a template
+you get Sorbet's errors as you type, before you save, plus hover, go to definition, references and
+completion on the template's Ruby. It needs a snapshot (`erb_check snapshot`) and reads it at start-up;
+restart it after you add a controller, helper or component. Neovim:
+
+```lua
+vim.lsp.config("erb_check", {
+  cmd = { "bundle", "exec", "erb_check", "lsp" },
+  filetypes = { "ruby", "eruby" },
+  root_markers = { ".erbcheck.yml", "Gemfile" },
+})
+vim.lsp.enable("erb_check")
+```
+
+Any client that can run a command for `ruby` and `erb` files works the same way. Sorbet's quick fixes
+aren't offered in templates.
+
+## Configuration
+
+Everything is optional. `.erbcheck.yml`:
+
+```yaml
+roots: [app/views, app/components]        # where templates live
+default_context: ApplicationController    # the controller a template nothing renders is checked as
+contexts:                                  # templates rendered in ways erb_check can't follow
+  "app/views/admin/_partner_nav.html.erb": PartnerController
+contracts:                                 # locals for templates that don't declare them yet
+  "app/views/tasks/_detail.html.erb": { locals: "task:, compact: nil", locals_sig: "task: ::Task" }
+render_wrappers:                           # app methods that render a template from a path and a hash
+  - { class: Labels::Printer, method: render, path: path, locals: variables, root: app/lib/labels,
+      controller: ApplicationController }
+sorbet: [bundle, exec, srb, tc]
+baseline: .erbcheck-baseline.json
+```
+
+In a template:
+
+```erb
+<%# typed: false %>                          check this template less strictly
+<%# erb_check: ignore -- reason %>           skip it; the reason shows in `erb_check report`
+```
+
+## Development
+
+```sh
+bundle install
+bundle exec rspec             # the end-to-end specs run the real Sorbet binary from sorbet-static
+python3 script/mutate.py      # breaks one rule at a time; every row must make a spec fail
+```
+
+## How it works
+
+1. **Snapshot.** Records each controller's and mailer's lookup prefixes, layout, helper chain and
+   `helper_method`s, the routes, and each component's templates and slots. Compiling never boots Rails.
+2. **Render graph.** Reads every literal `render` in your Ruby and templates. A name without a slash
+   resolves through the rendering controller's prefixes, an action renders its own template, and a
+   controller that renders a page renders its layout. Unrouted controllers render nothing. A template
+   nothing reaches is checked as its directory's controller, marked as a guess.
+3. **View contexts.** Controllers with the same helpers share one RBI class, so a big app has a few
+   dozen contexts.
+4. **Compile.** Each template becomes a method in a class that inherits its context, once per context
+   and set of locals. The engines record every Ruby fragment they copy, and erb_check finds each in the
+   template's Ruby (whole tokens only), so every copied byte maps back exactly.
+5. **Diagnostics.** Sorbet's output is mapped through those maps. The same error in several contexts is
+   reported once, naming them. An error in code erb_check generated is reported as erb_check's failure,
+   and the baseline never hides one.
+
+## Limits
+
+- Calls on untyped locals and instance variables aren't checked; type locals with `locals_sig`.
+- Values passed from controllers and helpers, and to collections, aren't checked against `locals_sig` yet.
+- Sorbet doesn't narrow on `respond_to?(:helper)` or `defined?(local)`, so a guard written that way
+  still reports the call. Declare the local with a default instead.
+- Render targets that aren't literal (`render @nav`, `render partial: name`) can't be followed; pin the
+  template's controller in `contexts`.
+- In the editor, who renders a template comes from the files on disk when the server started; a render
+  call added since is picked up on restart.

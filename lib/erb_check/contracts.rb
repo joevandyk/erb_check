@@ -1,0 +1,114 @@
+# frozen_string_literal: true
+
+require "prism"
+
+module ErbCheck
+  # What a template says about its inputs and checking, read from its comments:
+  #
+  #   <%# locals: (order:, compact: nil) -%>                      Rails strict locals
+  #   <%# locals_sig: order: ::Order, compact: T::Boolean %>      their types (or `sig { params(...) }`)
+  #   <%# typed: false %>                                         this template's Sorbet strictness
+  #   <%# erb_check: ignore -- why %>                             skip it, with a reason
+  #
+  # A declaration in the template wins over one in `.erbcheck.yml`'s `contracts`; one from config has no
+  # offset, since no template bytes hold it.
+  class Contracts
+    # Rails' own pattern (ActionView::Template::STRICT_LOCALS_REGEX), so a declaration counts here exactly
+    # when it counts at runtime.
+    STRICT_LOCALS = /\#\s+locals:\s+\((.*?)\)(?=\s*-?%>|\s*$)/m
+    LOCALS_SIG = /<%#\s+locals_sig:\s+(.*?)\s*-?%>/m
+    TYPED = /<%#\s+typed:\s+(ignore|false|true|strict)\s*-?%>/
+    IGNORE = /<%#\s+(?:erb_check|sorbet_view):\s+ignore\b(?:\s*--\s*(.*?))?\s*-?%>/m
+
+    Span = Data.define(:offset, :text)
+    Param = Data.define(:kind, :name, :default) # kind: :required, :optional, :rest
+
+    attr_reader :source
+
+    def initialize(source, external: nil)
+      @source = source.b
+      @external = external || {}
+    end
+
+    # The strict-locals parameter list, with its byte offset in the template; nil when undeclared.
+    def strict_locals
+      match = @source.match(STRICT_LOCALS)
+      return Span.new(offset: match.begin(1), text: match[1]) if match
+
+      Span.new(offset: nil, text: @external["locals"].b) if @external["locals"]
+    end
+
+    def params
+      span = strict_locals
+      return [] unless span
+
+      node = Prism.parse("def x(#{span.text}); end").value.statements.body.first
+      node.parameters ? param_list(node.parameters) : []
+    end
+
+    # The locals_sig parameter types, with their offset; accepts `name: Type, ...` or `sig { params(...) }`.
+    def locals_sig
+      match = @source.match(LOCALS_SIG)
+      return Span.new(offset: nil, text: @external["locals_sig"].b) if !match && @external["locals_sig"]
+      return unless match
+
+      text = match[1]
+      offset = match.begin(1)
+      if (inner = text.match(/\Asig\s*\{\s*params\((.*)\)\s*\}\z/m))
+        offset += inner.begin(1)
+        text = inner[1]
+      end
+      Span.new(offset:, text:)
+    end
+
+    # The names locals_sig types.
+    def typed_names
+      typed_params.keys
+    end
+
+    # Each typed local's type, as a Span in the template (no offset when the sig came from config).
+    def typed_params
+      span = locals_sig
+      return {} unless span
+
+      prefix = "params("
+      call = Prism.parse("#{prefix}#{span.text})").value.statements.body.first
+      hash = call.arguments&.arguments&.first
+      return {} unless hash.is_a?(Prism::KeywordHashNode)
+
+      hash.elements.each_with_object({}) do |el, types|
+        next unless el.is_a?(Prism::AssocNode) && el.key.is_a?(Prism::SymbolNode)
+
+        offset = span.offset && (span.offset + el.value.location.start_offset - prefix.bytesize)
+        types[el.key.unescaped] = Span.new(offset:, text: el.value.slice)
+      end
+    end
+
+    def typed
+      @source[TYPED, 1] || "true"
+    end
+
+    # The reason the template asks to be skipped, "" when none was given, nil when it isn't skipped.
+    def ignore_reason
+      match = @source.match(IGNORE)
+      match && (match[1] || "")
+    end
+
+    private
+
+    def param_list(node)
+      list = []
+      node.requireds.each { |p| list << Param.new(kind: :required, name: p.name.to_s, default: nil) }
+      node.optionals.each { |p| list << Param.new(kind: :optional, name: p.name.to_s, default: p.value.slice) }
+      node.keywords.each do |p|
+        list << if p.is_a?(Prism::RequiredKeywordParameterNode)
+          Param.new(kind: :required, name: p.name.to_s, default: nil)
+        else
+          Param.new(kind: :optional, name: p.name.to_s, default: p.value.slice)
+        end
+      end
+      list << Param.new(kind: :rest, name: node.keyword_rest.name.to_s, default: nil) if node.keyword_rest.respond_to?(:name) && node.keyword_rest.name
+      list
+    end
+  end
+end

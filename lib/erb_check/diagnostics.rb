@@ -1,0 +1,133 @@
+# frozen_string_literal: true
+
+require "json"
+
+module ErbCheck
+  # Sorbet's output with every location in a generated program moved to its template. An error whose range
+  # touches no copied template code is erb_check's own fault and is reported as a compiler failure. The same
+  # error found in several contexts of one template is reported once, naming the contexts.
+  class Diagnostics
+    Diagnostic = Data.define(:path, :line, :column, :code, :message, :detail, :contexts) do
+      def template?
+        !path.end_with?(".rb", ".rbi")
+      end
+
+      def to_s
+        location = column ? "#{path}:#{line}:#{column + 1}" : "#{path}:#{line}"
+        text = "#{location}: #{message} https://srb.help/#{code}"
+        text += "\n  (checked as #{contexts.first(3).join(', ')}#{' and others' if contexts.size > 3})" if contexts.size > 1
+        detail.empty? ? text : "#{text}\n#{detail}"
+      end
+    end
+
+    HEADER = %r{\A(?<path>[^\s:][^:]*):(?<line>\d+): (?<message>.*?)(?: https://srb\.help/(?<code>\d+))?\z}
+    SOURCE_LINE = /\A(\s*\d+\s*\|)(.*)\z/
+    COMPILER_FAILURE = "9999"
+    UNREACHABLE = "7006"
+
+    attr_reader :diagnostics, :error_count
+
+    def initialize(config)
+      @config = config
+      @maps = {}
+      @units = {}
+      units_file = config.output_path("units.json")
+      JSON.parse(File.read(units_file)).each { |u| @units[u["generated"]] = u } if File.exist?(units_file)
+    end
+
+    def parse(output)
+      blocks = []
+      output.each_line(chomp: true) do |line|
+        if (match = HEADER.match(line)) && match[:code]
+          blocks << { header: match, lines: [] }
+        elsif line.start_with?("Errors: ") || line == "No errors! Great job."
+          @error_count = line[/\d+/].to_i
+        elsif blocks.any?
+          blocks.last[:lines] << line
+        end
+      end
+      @diagnostics = merge(blocks.map { |block| map_block(block) })
+      self
+    end
+
+    private
+
+    def map_block(block)
+      header = block[:header]
+      path = header[:path]
+      line = header[:line].to_i
+      columns = caret_columns(block[:lines])
+      message = normalize(header[:message])
+      detail = generated?(path) ? normalize(map_detail(block[:lines])) : block[:lines].join("\n")
+      return Diagnostic.new(path:, line:, column: nil, code: header[:code], message:, detail:, contexts: []) unless generated?(path)
+
+      unit = @units[path]
+      template = map_for(path)
+      position = columns && template.locate(line, *columns)
+      position ||= template.next_code(line) if header[:code] == UNREACHABLE
+      unless position
+        return Diagnostic.new(path: unit ? unit["template"] : template.template_path, line: 1, column: nil, code: COMPILER_FAILURE,
+                              message: "erb_check generated code Sorbet rejected (#{path}:#{line}): #{message}",
+                              detail: "", contexts: [])
+      end
+
+      Diagnostic.new(path: template.template_path, line: position.line, column: position.column, code: header[:code],
+                     message:, detail:, contexts: unit ? unit["controllers"] : [])
+    end
+
+    # The column range of the first caret line, relative to the source line Sorbet printed above it.
+    def caret_columns(lines)
+      lines.each_cons(2) do |source, carets|
+        prefix = source[SOURCE_LINE, 1] or next
+        next unless carets.include?("^")
+
+        start = carets.index("^") - prefix.length
+        finish = carets.rindex("^") - prefix.length
+        return [start, finish] if start >= 0
+      end
+      nil
+    end
+
+    # Related locations ("Got X originating from: path:line:") move to their templates too; source excerpts
+    # of generated code are dropped.
+    def map_detail(lines)
+      lines.filter_map do |text|
+        next if text.match?(SOURCE_LINE) || text.match?(/\A\s*\^+\s*\z/)
+
+        text.gsub(%r{(#{Regexp.escape(@config.output)}/generated/\S+?\.rb):(\d+)}) do
+          generated, line = Regexp.last_match(1), Regexp.last_match(2).to_i
+          map = map_for(generated)
+          position = map&.next_code(line, lines: 0)
+          position ? "#{map.template_path}:#{position.line}" : "(erb_check generated code)"
+        end
+      end.join("\n")
+    end
+
+    def merge(list)
+      list.group_by { |d| [d.path, d.line, d.column, d.code, d.message] }.map do |_, same|
+        same.first.with(contexts: same.flat_map(&:contexts).uniq)
+      end
+    end
+
+    def normalize(message) = self.class.normalize(message)
+
+    # Generated class names mean nothing to the reader.
+    def self.normalize(message)
+      message.gsub(/method `(?:::)?ErbCheck::Generated::L\h+\.check_\w+`/, "the rendered template's `locals_sig`")
+             .gsub(/ErbCheck::Generated::T\h+/, "the template").gsub(/ErbCheck::Contexts::C\h+/, "the view context")
+    end
+
+    def generated?(path)
+      path.start_with?("#{@config.output}/generated/")
+    end
+
+    def map_for(path)
+      @maps[path] ||= begin
+        file = @config.path(path)
+        data = JSON.parse(File.read("#{file}.map.json"))
+        SourceMap.from_h(data, template_source: File.binread(@config.path(data["template"])),
+                               generated_source: File.binread(file))
+      end
+    end
+  end
+end

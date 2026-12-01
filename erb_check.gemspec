@@ -15,7 +15,7 @@ Gem::Specification.new do |spec|
   spec.metadata = { "source_code_uri" => spec.homepage, "changelog_uri" => "#{spec.homepage}/blob/main/CHANGELOG.md",
                     "rubygems_mfa_required" => "true" }
   spec.required_ruby_version = ">= 3.3"
-  spec.files = Dir["lib/**/*.rb", "exe/*", "README.md", "LICENSE.txt", "CHANGELOG.md"]
+  spec.files = Dir["lib/**/*.rb", "exe/*", "docs/**/*.md", "README.md", "LICENSE.txt", "CHANGELOG.md"]
   spec.bindir = "exe"
   spec.executables = ["erb_check"]
 

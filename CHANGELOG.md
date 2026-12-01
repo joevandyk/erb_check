@@ -2,6 +2,10 @@
 
 ## 0.1.0 (unreleased)
 
+- Controller ivar types from Sorbet assignment probes and conservative execution analysis, including
+  inherited actions, ordered/conditional callbacks and skips, early responses and explicit renders.
+  Render paths union their types; missing facts stay untyped. Snapshot freshness checks, editor
+  invalidation on Ruby edits, and per-program coverage in `report` and `ivars.json`.
 - `erb_check snapshot`, `compile`, `check`, `baseline` and `report`.
 - Templates compiled with Rails' Erubi handler or Herb, mapped back byte for byte.
 - View contexts from each controller's real helper chain and inherited `helper_method`s.

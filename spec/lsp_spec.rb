@@ -73,6 +73,33 @@ RSpec.describe ErbCheck::LSP do
 
   def at(line, character) = { "line" => line, "character" => character }
 
+  it "withdraws controller ivar types when Ruby changes in the editor" do
+    controller = "app/controllers/widgets_controller.rb"
+    template = "app/views/widgets/show.html.erb"
+    source = "# typed: true\nclass WidgetsController < ActionController::Base\n  def show; @widget = Widget.new; end\nend\n"
+    with_app("stubs.rbi" => STUBS_RBI, controller => source, template => "<%= @widget.cuont %>") do |root|
+      config = ErbCheck::Config.new(root, { "roots" => %w[app/views], "route_helper_modules" => [],
+                                           "sorbet" => [sorbet_binary, "--no-config", "--silence-dev-message", "--dir", "."] })
+      data = snapshot(controllers: [{ name: "WidgetsController", path: "widgets", actions: %w[show] }])
+      data["controllers"].first["ivar_flow"] = {
+        "methods" => { "show" => [controller, 3] }, "callbacks" => [],
+        "sources" => { controller => Digest::SHA256.hexdigest(source) },
+      }
+      FileUtils.mkdir_p(config.output_path)
+      File.write(config.output_path("snapshot.json"), JSON.generate(data))
+      editor = Editor.new(root, config)
+      editor.request("initialize", "processId" => nil, "rootUri" => "file://#{root}", "capabilities" => {})
+      editor.notify("initialized", {})
+      expect(editor.diagnostics_for(template, &:any?).first["message"]).to include("does not exist on `Widget`")
+      editor.notify("textDocument/didOpen", "textDocument" => { "uri" => editor.uri(controller), "languageId" => "ruby",
+                                                                "version" => 1, "text" => source })
+      editor.notify("textDocument/didChange", "textDocument" => { "uri" => editor.uri(controller), "version" => 2 },
+                                              "contentChanges" => [{ "text" => source.sub("Widget.new", "Object.new") }])
+      expect(editor.diagnostics_for(template, &:empty?)).to eq([])
+      expect(editor.finish).to eq(0)
+    end
+  end
+
   it "checks a template as the editor types, at the template's positions" do
     files = {
       "stubs.rbi" => STUBS_RBI,

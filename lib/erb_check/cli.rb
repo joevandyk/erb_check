@@ -112,6 +112,9 @@ module ErbCheck
       @out.puts "View contexts: #{compiler.registry.contexts.size} (from #{compiler.registry.controllers.size} controllers and mailers)"
       @out.puts "Programs: #{compiler.units.size}; per template max #{units.values.map(&:size).max}"
       @out.puts "Locals: #{strict} templates declare strict locals; #{legacy} take locals from their callers"
+      reads = compiler.ivar_coverage.values.sum { |v| v["reads"] }
+      typed = compiler.ivar_coverage.values.sum { |v| v["typed_reads"] }
+      @out.puts "Controller ivar reads: #{typed}/#{reads} typed (#{reads.zero? ? 0 : (100.0 * typed / reads).round(1)}%), counted per program"
       @out.puts "No caller found, checked as their directory's controller: #{uncalled}"
       @out.puts "Render calls erb_check couldn't follow: #{compiler.graph.unresolved.size}"
       compiler.graph.unresolved.group_by(&:reason).transform_values(&:size).sort_by { |_, n| -n }.first(10).each do |reason, n|

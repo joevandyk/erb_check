@@ -24,11 +24,15 @@ app/controllers/orders_controller.rb:40: Renders app/views/orders/_card.html.erb
   against the partial's `locals_sig` where the value is written.
 - **Partials without strict locals** get the locals their literal callers pass.
 - **ViewComponent templates** run inside their component class, with its slot methods declared.
+- **Controller instance variables** get Sorbet's types when supported assignments and the effective
+  callback chain establish them before rendering. Inherited actions, callback order and filters, skips,
+  early responses and literal renders participate. Different types reaching one template form a union;
+  a missing fact stays `T.untyped`. [Supported cases and limits](docs/controller-ivars.md).
 - **Output identical to Rails.** Templates compile with Rails' own Erubi handler, or with Herb for the
   formats your app compiles with Herb, byte for byte.
 
-Locals without a `locals_sig` are `T.untyped`, and so are controller instance variables. Sorbet checks
-calls on what it can type: helpers, constants, typed locals, and chains from typed methods.
+Locals without a `locals_sig` and controller instance variables without a proven type are `T.untyped`.
+Sorbet checks calls on what it can type: helpers, constants, typed locals and ivars, and chains from typed methods.
 
 ## Requirements
 
@@ -73,7 +77,8 @@ vim.lsp.enable("erb_check")
 ```
 
 Any client that can run a command for `ruby` and `erb` files works the same way. Sorbet's quick fixes
-aren't offered in templates.
+aren't offered in templates. A Ruby/RBI edit withdraws inferred controller ivar types for the session;
+save Ruby, refresh the snapshot, and restart the server to recover them.
 
 ## Configuration
 
@@ -111,7 +116,8 @@ python3 script/mutate.py      # breaks one rule at a time; every row must make a
 ## How it works
 
 1. **Snapshot.** Records each controller's and mailer's lookup prefixes, layout, helper chain and
-   `helper_method`s, the routes, and each component's templates and slots. Compiling never boots Rails.
+   `helper_method`s, method source locations, effective callbacks and source digests, the routes, and
+   each component's templates and slots. Compiling never boots Rails.
 2. **Render graph.** Reads every literal `render` in your Ruby and templates. A name without a slash
    resolves through the rendering controller's prefixes, an action renders its own template, and a
    controller that renders a page renders its layout. Unrouted controllers render nothing. A template
@@ -119,7 +125,10 @@ python3 script/mutate.py      # breaks one rule at a time; every row must make a
 3. **View contexts.** Controllers with the same helpers share one RBI class, so a big app has a few
    dozen contexts.
 4. **Compile.** Each template becomes a method in a class that inherits its context, once per context
-   and set of locals. The engines record every Ruby fragment they copy, and erb_check finds each in the
+   and set of locals and ivar types. Sorbet probes supported controller assignments in temporary
+   copies of their original scope, then validates reusable type expressions; execution analysis
+   carries those facts to renders.
+   The engines record every Ruby fragment they copy, and erb_check finds each in the
    template's Ruby (whole tokens only), so every copied byte maps back exactly.
 5. **Diagnostics.** Sorbet's output is mapped through those maps. The same error in several contexts is
    reported once, naming them. An error in code erb_check generated is reported as erb_check's failure,
@@ -128,6 +137,11 @@ python3 script/mutate.py      # breaks one rule at a time; every row must make a
 ## Limits
 
 - Calls on untyped locals and instance variables aren't checked; type locals with `locals_sig`.
+  `report` shows ivar coverage, and `sorbet/erb_check/ivars.json` records each program's inferred types.
+  Refresh the snapshot after changing controller code; stale callback metadata cannot establish types.
+- Typed ivars expose existing Sorbet/RBI limitations too: repeated association guards don't narrow a
+  subsequent method call, and an RBI may declare a persisted association nullable. These diagnostics
+  remain visible; erb_check doesn't strengthen application contracts or suppress them.
 - Values passed from controllers and helpers, and to collections, aren't checked against `locals_sig` yet.
 - Sorbet doesn't narrow on `respond_to?(:helper)` or `defined?(local)`, so a guard written that way
   still reports the call. Declare the local with a default instead.

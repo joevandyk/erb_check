@@ -49,6 +49,10 @@ module ErbCheck
       @usages[path].to_a
     end
 
+    def rendering_controllers
+      @usages.values.flat_map(&:to_a).reject(&:guessed).map(&:controller).uniq
+    end
+
     def build
       @renders_pages = Set.new
       implicit_renders

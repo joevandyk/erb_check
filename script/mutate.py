@@ -22,8 +22,28 @@ ROWS = [
   ("editor text ignored", G+"lsp.rb", 'when "textDocument/didOpen" then sync(path, message.dig("params", "textDocument", "text")) if path', 'when "textDocument/didOpen" then nil', 1),
   ("untyped locals checked", G+"compiler.rb", "        next unless typed_locals(callee).include?(name)\n", "", 1),
   ("values not checked", G+"compiler.rb", "wraps = receiver ? [] : value_checks(template, source, controllers)", "wraps = []", 1),
+  ("no controller ivar types", G+"ivar_flow.rb", "      @types = IvarTypes.new(config, files).types", "      @types = {}", 1),
+  ("ivar intersection instead of union", G+"ivar_flow.rb", '"T.any(#{types.join(\', \')})"', '"T.all(#{types.join(\', \')})"', 1),
+  ("unknown branch discarded", G+"ivar_flow.rb", "        next if types.any?(&:nil?)", "        types = types.compact\n        next if types.empty?", 1),
+  ("callback order reversed", G+"ivar_flow.rb", 'callbacks.reject { |c| c["kind"] == "after" }.each', 'callbacks.reject { |c| c["kind"] == "after" }.reverse.each', 1),
+  ("callback action filters ignored", G+"ivar_flow.rb", '            return false if kind == "if" ? !matches : matches', '            nil', 1),
+  ("conditional callback always taken", G+"ivar_flow.rb", "merge(applies.nil? ? states + taken : taken)", "merge(taken)", 1),
+  ("callbacks continue after rendering", G+"ivar_flow.rb", "states.reject(&:rendered).map", "states.map", 1),
+  ("unknown method preserves ivars", G+"ivar_flow.rb", "return states.map { |s| state({}, s.rendered, s.returned) } unless found", "return states unless found", 1),
+  ("ivar contexts merged", G+"compiler.rb", "[context_for(u.controller), template_ivars(template.path, source, u.controller)]", "[context_for(u.controller), nil]", 1),
+  ("view writes retain controller contract", G+"compiler.rb", " && !writes.include?(name)", "", 1),
+  ("stale snapshot types reused", G+"ivar_flow.rb", 'fresh?(c["ivar_flow"])', '!!c["ivar_flow"]', 1),
+  ("around callback preserves earlier facts", G+"ivar_flow.rb", "            states = states.map { |s| state({}, s.rendered, s.returned) }\n", "", 1),
+  ("guard keeps unrefined nilability", G+"ivar_flow.rb", "s.values.reject { |name, _| reads.include?(name) }", "s.values", 1),
+  ("projected rows get nominal type", G+"ivar_types.rb", "      return false if node.is_a?(Prism::CallNode) && %i[select reselect find_by_sql].include?(node.name)\n", "", 1),
+  ("ivar dependency becomes a contract", G+"ivar_types.rb", "node.is_a?(Prism::InstanceVariableReadNode) || ", "", 1),
+  ("editor retains stale ivar types", G+"compiler.rb", "      @ivar_flow = nil\n", "", 1),
+  ("private inferred type escapes", G+"ivar_types.rb", "usable = validate(found.values.uniq, dir, ignores, sites.keys.map(&:first).uniq)", "usable = found.values.uniq", 1),
+  ("nested definitions executed", G+"ivar_flow.rb", "           Prism::DefNode, Prism::ClassNode, Prism::ModuleNode, Prism::LambdaNode, Prism::DefinedNode", "           Prism::ClassNode, Prism::ModuleNode, Prism::LambdaNode, Prism::DefinedNode", 1),
+  ("singleton mistaken for instance method", G+"ivar_flow.rb", "node.is_a?(Prism::DefNode) && node.receiver.nil?", "node.is_a?(Prism::DefNode)", 1),
 ]
 only = sys.argv[1:]
+missed = []
 for name, path, old, new, sites in ROWS:
     if only and name not in only:
         continue
@@ -37,4 +57,8 @@ for name, path, old, new, sites in ROWS:
     finally:
         open(path, "w").write(src)
     out = next((l for l in r.stdout.splitlines() if " example" in l and "failure" in l), r.stdout.strip()[-200:])
-    print(("CAUGHT " if " 0 failures" not in out else "MISSED ") + f"{name}: {out}")
+    caught = r.returncode != 0 and " example" in out and " 0 failures" not in out
+    print(("CAUGHT " if caught else "MISSED ") + f"{name}: {out}", flush=True)
+    if not caught:
+        missed.append(name)
+sys.exit(bool(missed))

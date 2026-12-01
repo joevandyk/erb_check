@@ -1,0 +1,29 @@
+name: Release
+
+# Run by hand after bumping ErbCheck::VERSION and the CHANGELOG on main. `rake release` builds the
+# gem, tags v<version>, pushes the tag and pushes the gem with RubyGems trusted publishing.
+on:
+  workflow_dispatch:
+    inputs:
+      owner:
+        description: "RubyGems account ID; needed only for the first release, from the Pending Trusted Publishers page"
+        required: false
+        default: ""
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+          bundler-cache: true
+      - uses: rubygems/release-gem@2654a0fe0dc39725c07fe84d7fe863a084f2424e # v1.5.0
+        with:
+          owner: ${{ inputs.owner }}

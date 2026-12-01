@@ -22,7 +22,8 @@ app/controllers/orders_controller.rb:40: Renders app/views/orders/_card.html.erb
   their types. A literal `render` that omits a required local, or passes one the template doesn't
   declare, is reported at the call. When the call is in a template, each value it passes is checked
   against the partial's `locals_sig` where the value is written.
-- **Partials without strict locals** get the locals their literal callers pass.
+- **Partials without strict locals** get the locals their literal callers pass, plus the local an object or
+  collection render gives them (`post`, `post_counter` and `post_iteration` in `_post`), untyped.
 - **ViewComponent templates** run inside their component class, with its slot methods declared.
 - **Controller instance variables** get Sorbet's types when supported assignments and the effective
   callback chain establish them before rendering. Inherited actions, callback order and filters, skips,
@@ -36,19 +37,38 @@ Sorbet checks calls on what it can type: helpers, constants, typed locals and iv
 
 ## Requirements
 
-Rails 7.1 or later, Sorbet and Tapioca (for your gems' and models' RBIs), and Herb 0.11.
+Rails 7.1 or later (CI runs the specs against 7.1, 7.2, 8.0 and 8.1), Sorbet, Tapioca 0.19.1 or later (for
+your gems' and models' RBIs), and Herb 0.11.
 
 ## Setup
 
 ```ruby
 # Gemfile
+gem "sorbet-runtime"
+
 group :development, :test do
-  gem "erb_check", github: "joevandyk/erb_check", require: false
+  gem "sorbet", require: false
+  gem "tapioca", ">= 0.19.1", require: false
+  gem "erb_check", require: false
 end
 ```
 
 ```sh
-bundle exec erb_check snapshot   # boots the app once; rerun when controllers, helpers or components change
+bundle install
+bundle exec tapioca init         # sorbet/config, and RBIs for your gems
+bundle exec tapioca dsl          # RBIs for your models, routes and helpers
+echo "--ignore=sorbet/erb_check/" >> sorbet/config
+bundle exec erb_check snapshot
+bundle exec erb_check check
+```
+
+erb_check names its generated files to Sorbet itself, so `erb_check check` and `erb_check lsp` still check
+them, while plain `srb tc` and Sorbet's own editor server skip them instead of reporting template errors
+against generated class names. `check` also adds a file with a deliberate error to every Sorbet run and
+fails if Sorbet doesn't report it, so a setup that leaves the templates unchecked can't pass.
+
+```sh
+bundle exec erb_check snapshot   # boots the app once; `check` says when controllers, helpers or components changed since
 bundle exec erb_check check      # compiles templates, runs Sorbet, reports new template errors (--all: every one)
 bundle exec erb_check baseline   # records today's template errors, so `check` fails only on new ones
 bundle exec erb_check report     # what was checked, and the render calls erb_check couldn't follow
@@ -145,7 +165,7 @@ python3 script/mutate.py      # breaks one rule at a time; every row must make a
 - Values passed from controllers and helpers, and to collections, aren't checked against `locals_sig` yet.
 - Sorbet doesn't narrow on `respond_to?(:helper)` or `defined?(local)`, so a guard written that way
   still reports the call. Declare the local with a default instead.
-- Render targets that aren't literal (`render @nav`, `render partial: name`) can't be followed; pin the
-  template's controller in `contexts`.
+- Render targets that aren't literal (`render @post`, `render partial: name`) can't be followed: a partial they
+  render is checked as its directory's controller, with untyped locals. Pin its controller in `contexts`.
 - In the editor, who renders a template comes from the files on disk when the server started; a render
   call added since is picked up on restart.

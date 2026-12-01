@@ -70,8 +70,14 @@ module ErbCheck
     def diagnostics
       return unless compile
 
-      output, = Dir.chdir(@config.app_root) { Open3.capture2e(*@config.sorbet) }
+      output, status = Dir.chdir(@config.app_root) { Open3.capture2e(*@config.sorbet) }
       parsed = Diagnostics.new(@config).parse(output).diagnostics
+      # Sorbet exits 1 when it reports errors. Failing with none it could parse means it didn't finish: fail
+      # rather than read the silence as a clean app.
+      if parsed.empty? && !status.success?
+        @out.puts output, "Sorbet failed (#{status}) without reporting an error erb_check could read."
+        return
+      end
       findings = @compiler.findings.map do |f|
         Diagnostics::Diagnostic.new(path: f.path, line: f.line, column: nil, code: f.code, message: f.message,
                                     detail: "", contexts: [])

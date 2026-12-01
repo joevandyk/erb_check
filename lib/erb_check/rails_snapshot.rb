@@ -147,13 +147,16 @@ module ErbCheck
       return { "name" => name.to_s, "parameters" => nil } unless target
 
       owner = target.owner
-      file = target.source_location&.first
+      # sorbet-runtime replaces a method that has a sig with a wrapper defined in sorbet-runtime; its file and
+      # parameters are the wrapper's. Read them from the method the sig was declared on.
+      original = original_method(target)
+      file = original.source_location&.first
       {
         "name" => name.to_s,
         "owner" => owner.name,
         "owner_is_module" => !owner.is_a?(Class),
         "in_app" => !file.nil? && in_app?(file),
-        "parameters" => target.parameters.map { |kind, param| [kind.to_s, param&.to_s] },
+        "parameters" => original.parameters.map { |kind, param| [kind.to_s, param&.to_s] },
         "signature" => signature(target),
       }
     end
@@ -186,6 +189,12 @@ module ErbCheck
       methods.sort_by(&:name).map do |method|
         { "name" => method.name.to_s, "parameters" => method.parameters.map { |kind, param| [kind.to_s, param&.to_s] } }
       end
+    end
+
+    def original_method(method)
+      return method unless defined?(::T::Utils) && ::T::Utils.respond_to?(:signature_for_method)
+
+      ::T::Utils.signature_for_method(method)&.method || method
     end
 
     # A sorbet-runtime signature as type strings, when the method has one.

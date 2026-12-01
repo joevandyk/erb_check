@@ -2,6 +2,9 @@
 
 ## 0.1.0 (unreleased)
 
+- An app `helper_method` with a sorbet-runtime `sig` is read where it was written, not from sorbet-runtime's
+  wrapper, so it is declared in the view context instead of including its module (which broke on
+  `requires_ancestor`).
 - Controller ivar types from Sorbet assignment probes and conservative execution analysis, including
   inherited actions, ordered/conditional callbacks and skips, early responses and explicit renders.
   Render paths union their types; missing facts stay untyped. Snapshot freshness checks, editor

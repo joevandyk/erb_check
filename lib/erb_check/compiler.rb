@@ -72,6 +72,13 @@ module ErbCheck
       self
     end
 
+    # The snapshot's source files that have changed, appeared or gone since it was taken.
+    def changed_since_snapshot
+      recorded = @snapshot["sources"] or return []
+      current = @config.snapshot_sources
+      (recorded.keys | current.keys).reject { |file| recorded[file] == current[file] }.sort
+    end
+
     def template(path)
       @templates.find { |t| t.path == path }
     end
@@ -174,6 +181,9 @@ module ErbCheck
       usages = [RenderGraph::Usage.new(controller: @config.default_context, locals: nil, caller: "none")] if usages.empty?
       by_context = Hash.new { |h, k| h[k] = [] }
       usages.each { |u| by_context[[context_for(u.controller), template_ivars(template.path, source, u.controller)]] << u }
+      # Literal callers say which locals a partial gets. Without one, an object or collection render may be what
+      # reaches it.
+      implicit = usages.none?(&:locals) ? object_locals(template) : []
 
       by_context.flat_map do |(context, _ivars), context_usages|
         controllers = context_usages.map(&:controller).uniq.sort
@@ -182,9 +192,19 @@ module ErbCheck
         else
           sets = context_usages.map(&:locals).compact.uniq
           sets = [[]] if sets.empty?
-          sets.map { |set| [context, controllers, set.grep(LOCAL_NAME) - KEYWORDS] }
+          sets.map { |set| (set + implicit).uniq.sort.grep(LOCAL_NAME) - KEYWORDS }.uniq
+              .map { |set| [context, controllers, set] }
         end
       end
+    end
+
+    # `render @post` and `render @posts` give `_post` the local `post`, and a collection its counter and iteration.
+    # erb_check can't follow those calls, so a partial no literal call reaches gets them, untyped.
+    def object_locals(template)
+      return [] unless template.partial?
+
+      name = File.basename(template.name).delete_prefix("_")
+      [name, "#{name}_counter", "#{name}_iteration"]
     end
 
     def context_for(controller)

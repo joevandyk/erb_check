@@ -14,8 +14,18 @@ module ErbCheck
   class CLI
     USAGE = <<~TEXT
       Usage: erb_check <snapshot|compile|check|baseline|report|lsp> [--app PATH] [--all]
-        --all   with check, print baselined template errors too
+        --all       with check, print baselined template errors too
+        --version   print erb_check's version
     TEXT
+
+    # A file erb_check adds beside the generated programs for each Sorbet run, with a revealed type Sorbet must
+    # report. If it doesn't, Sorbet didn't check what erb_check generated, and a clean result would mean nothing.
+    CANARY = "erb_check_canary_must_be_reported"
+    CANARY_SOURCE = <<~RUBY
+      # typed: true
+      # Written by erb_check for one Sorbet run; Sorbet must report the revealed type below.
+      T.reveal_type(:#{CANARY})
+    RUBY
 
     def initialize(argv, out: $stdout)
       @argv = argv.dup
@@ -25,6 +35,15 @@ module ErbCheck
     end
 
     def run
+      if @argv.include?("--help") || %w[-h help].include?(@argv.first)
+        @out.puts USAGE
+        return 0
+      end
+      if @argv.include?("--version") || @argv.first == "-v"
+        @out.puts "erb_check #{VERSION}"
+        return 0
+      end
+
       case @argv.first
       when "snapshot" then snapshot
       when "compile" then compile && 0
@@ -44,11 +63,12 @@ module ErbCheck
       Dir.chdir(@config.app_root) do
         require File.join(@config.app_root, "config/environment")
         require_relative "rails_snapshot"
-        data = RailsSnapshot.capture(@config.app_root)
+        data = RailsSnapshot.capture(@config.app_root).merge("sources" => @config.snapshot_sources)
         FileUtils.mkdir_p(@config.output_path)
         File.write(@config.output_path("snapshot.json"), JSON.generate(data))
-        @out.puts "Snapshot: #{data['controllers'].size} controllers and mailers, #{data['components'].size} components, " \
-                  "Herb compiles #{data['herb_formats'].join(', ')}"
+        herb = data["herb_formats"].empty? ? "" : "; Herb compiles #{data['herb_formats'].join(', ')}"
+        @out.puts "Snapshot: #{count(data['controllers'].size, 'controller or mailer', 'controllers and mailers')}, " \
+                  "#{count(data['components'].size, 'component')}#{herb}"
       end
       0
     end
@@ -62,20 +82,37 @@ module ErbCheck
       started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       @compiler = Compiler.new(@config).compile
       elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
-      @out.puts "Compiled #{@compiler.units.map(&:template).uniq.size} templates into #{@compiler.units.size} programs " \
-                "in #{@compiler.registry.contexts.size} view contexts (#{elapsed.round(1)}s)"
+      @out.puts "Compiled #{count(@compiler.units.map(&:template).uniq.size, 'template')} into " \
+                "#{count(@compiler.units.size, 'program')} in #{count(@compiler.registry.contexts.size, 'view context')} " \
+                "(#{elapsed.round(1)}s)"
+      if (changed = @compiler.changed_since_snapshot).any?
+        more = changed.size > 1 ? " and #{changed.size - 1} more" : ""
+        @out.puts "#{changed.first}#{more} changed since the snapshot; run `erb_check snapshot` to refresh it."
+      end
       @compiler
     end
 
     def diagnostics
+      unless @config.sorbet.include?("--no-config") || File.exist?(@config.path("sorbet/config"))
+        @out.puts "No sorbet/config in #{@config.app_root}; run `bundle exec tapioca init` to set up Sorbet."
+        return
+      end
       return unless compile
 
-      output, status = Dir.chdir(@config.app_root) { Open3.capture2e(*@config.sorbet) }
+      output, status = sorbet
       parsed = Diagnostics.new(@config).parse(output).diagnostics
+      canary, parsed = parsed.partition { |d| Diagnostics.canary?(d.path) }
       # Sorbet exits 1 when it reports errors. Failing with none it could parse means it didn't finish: fail
       # rather than read the silence as a clean app.
-      if parsed.empty? && !status.success?
+      if parsed.empty? && canary.empty? && !status.success?
         @out.puts output, "Sorbet failed (#{status}) without reporting an error erb_check could read."
+        return
+      end
+      if canary.none? { |d| d.message.include?(CANARY) }
+        @out.puts output, "Sorbet didn't check the code erb_check generated: it never reported the type revealed in " \
+                          "erb_check's canary file. erb_check passes the generated files as arguments to the `sorbet` " \
+                          "command (#{@config.sorbet.join(' ')}); make sure it passes them on to `srb tc`, and that " \
+                          "sorbet/config doesn't suppress error 7014 or lower the strictness of #{@config.output}/generated/."
         return
       end
       findings = @compiler.findings.map do |f|
@@ -83,6 +120,22 @@ module ErbCheck
                                     detail: "", contexts: [])
       end
       parsed + findings
+    end
+
+    # Sorbet over the app with the generated files named explicitly, so sorbet/config can ignore their directory
+    # (keeping them out of plain `srb tc` and the editor) without hiding them here. Naming them bypasses Sorbet's
+    # --ignore; ignoring the directory keeps a sorbet/config that includes it from checking each file twice.
+    # The error URL base is Sorbet's default, which Diagnostics reads codes from, whatever sorbet/config sets.
+    def sorbet
+      canary = @config.output_path("generated", "erb_check-canary-#{Process.pid}.rb")
+      args = @config.output_path("sorbet-#{Process.pid}.args")
+      File.write(canary, CANARY_SOURCE)
+      files = Dir.glob("**/*.{rb,rbi}", base: @config.output_path).sort.map { |f| File.join(@config.output, f) }
+      File.write(args, files.join("\n") + "\n")
+      Open3.capture2e(*@config.sorbet, "--ignore=/#{@config.output}/", "--error-url-base=https://srb.help/",
+                      "@#{@config.output}/#{File.basename(args)}", chdir: @config.app_root)
+    ensure
+      FileUtils.rm_f([canary, args].compact)
     end
 
     def check
@@ -111,7 +164,7 @@ module ErbCheck
       compiler = compile or return 1
       units = compiler.units.group_by(&:template)
       strict = units.count { |_, u| u.first.locals.nil? && u.first.context }
-      legacy = units.count { |_, u| u.any? { |x| x.locals&.any? } }
+      legacy = units.count { |path, u| u.first.locals && compiler.graph.usages(path).any? { |x| x.locals&.any? } }
       uncalled = units.count { |path, list| !u_component?(list) && compiler.graph.fallback?(path) }
       @out.puts "Templates: #{units.size} checked, #{compiler.skipped.size} skipped"
       compiler.skipped.each { |path, reason| @out.puts "  skipped #{path}: #{reason.empty? ? '(no reason given)' : reason}" }
@@ -122,11 +175,15 @@ module ErbCheck
       typed = compiler.ivar_coverage.values.sum { |v| v["typed_reads"] }
       @out.puts "Controller ivar reads: #{typed}/#{reads} typed (#{reads.zero? ? 0 : (100.0 * typed / reads).round(1)}%), counted per program"
       @out.puts "No caller found, checked as their directory's controller: #{uncalled}"
-      @out.puts "Render calls erb_check couldn't follow: #{compiler.graph.unresolved.size}"
-      compiler.graph.unresolved.group_by(&:reason).transform_values(&:size).sort_by { |_, n| -n }.first(10).each do |reason, n|
-        @out.puts "  #{n} #{reason}"
-      end
+      unresolved = compiler.graph.unresolved.map { |u| [u.caller.delete_prefix("#{@config.app_root}/"), u.reason] }.uniq
+      unresolved = unresolved.sort_by { |caller, reason| [caller[/\A(.*):\d+\z/, 1].to_s, caller[/\d+\z/].to_i, reason] }
+      @out.puts "Render calls erb_check couldn't follow: #{unresolved.size}"
+      unresolved.each { |caller, reason| @out.puts "  #{caller}: #{reason}" }
       0
+    end
+
+    def count(number, one, many = "#{one}s")
+      "#{number} #{number == 1 ? one : many}"
     end
 
     def u_component?(units)

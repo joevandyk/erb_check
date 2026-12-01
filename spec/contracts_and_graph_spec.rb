@@ -9,8 +9,7 @@ RSpec.describe ErbCheck::Contracts do
 
   it "reads strict locals, their types and the template's directives" do
     contracts = described_class.new(<<~ERB)
-      <%# locals: (order:, compact: nil,
-                   **options) -%>
+      <%# locals: (order:, compact: nil, **options) -%>
       <%# locals_sig: sig { params(order: ::Order, compact: T.nilable(T::Boolean)) } %>
       <%# typed: false %>
       <%= order.token %>

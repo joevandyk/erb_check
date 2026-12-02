@@ -39,17 +39,40 @@ Sorbet supplies a type. Their expressions must not depend on local variables or 
 blocks or nested control flow, or use SQL projection calls (`select`, `reselect`, `find_by_sql`).
 Projected columns can exist at runtime without appearing in a model's nominal type.
 
-The execution analysis tracks assignments through supported branches and calls to known
-controller methods. It records state at each literal `render`, and at implicit rendering after
-the action returns. A `render` does not return from the Ruby method. A callback that performed
-a response halts the remaining callback/action chain. Redirects and `head` do not cause an
-implicit template render. Unconditional `return` can still lead to implicit rendering.
+The execution analysis tracks assignments through supported branches, `respond_to` format blocks
+and calls to known controller methods. It records state at each literal `render`, and at implicit
+rendering after the action returns. A `render` does not return from the Ruby method. A callback that
+performed a response halts the remaining callback/action chain. Redirects, `head`, `send_data` and
+`send_file` do not cause an implicit template render. Unconditional `return` can still lead to
+implicit rendering.
+
+Methods defined outside the app (Rails, gems: `params`, `current_user`, Devise or paper_trail
+callbacks) are assumed to leave the controller's ivars alone. The exceptions are calls that write
+or remove ivars or run code chosen at runtime (`send`, `public_send`, `instance_variable_set`,
+`remove_instance_variable`, `instance_exec`, `tap`, `try` and similar), Devise's `sign_in` and
+`sign_out` (they set `@current_<scope>`), an action inherited from a library, and any call when the
+app defines `method_missing`. These forget every fact.
+
+A block, loop, `case`, `begin`/`rescue`, `||=` or `super` forgets only the ivars it can write,
+itself or through the app methods it calls (for `super`, every other app definition of the method).
+It forgets every fact if it hands `self` to another object, calls a closure through a local, or calls
+an app method with no `def` (an `attr_writer`, `delegate`).
+
+Guards narrow where Ruby guarantees them: on the side where `@order`, `@order.present?`,
+`@order&.paid?`, `!@order.nil?` or `!@order.blank?` held, `@order` isn't nil, through `!`, `&&`,
+`||`, `unless` and modifier forms. So `return redirect_to(orders_path) unless @order` leaves
+`::Order` for the template, and `return if @order.nil? || @order.user.nil?` narrows `@order`. The
+other side keeps its type.
 
 All paths and actions reaching a template in one controller contribute to its type. Two known
 types become `T.any(A, B)`, never `T.all`. If any incoming path lacks a fact, that ivar is untyped.
 An explicit nil assignment or a nilable Sorbet return type can introduce nil; an absent assignment
-or unsupported analysis cannot. Guards the analysis cannot refine discard the affected facts
-instead of carrying an unrefined nullable type past them. Authentication helpers keep their
+or unsupported analysis cannot. A condition or statement the analysis can't read (`return if
+order_missing?`, `case @order when nil then return end`, a test of a local assigned from the ivar)
+discards the nilable and union types of the ivars it reads, directly or through app methods, instead
+of carrying an unrefined type past it. A guard whose failing side returns a call erb_check can't see
+render (`return not_found unless @order` with `not_found` from a gem) leaves the action's own
+template nilable, since that return may still render it. Authentication helpers keep their
 existing signatures; no directory name implies that `current_user` is present.
 
 Controllers with the same helpers share a generated program only when the types used by that
@@ -61,8 +84,8 @@ the engine output and source map. ViewComponent initializers and types are untou
 - A template with no known rendering action, an unknown incoming render edge, or stale source metadata.
 - Partials reached through other templates and layouts. View/helper execution could change state.
 - An ivar that the template itself writes, including compound writes.
-- Facts preceding an unknown controller call, recursive call, block, loop, rescue/ensure, `super`,
-  dynamic writer or other unsupported execution. Later straightforward assignments can recover facts.
+- Facts an unsupported statement can write, and every fact after a dynamic call, a recursive call or
+  one of the other unbounded cases above. Later straightforward assignments can recover facts.
 - Facts preceding an around callback. If it yields, later callbacks and the action run from unknown
   state. Both explicit and Rails implicit rendering occur inside that yield; a wrapper's own render
   remains an unmodeled edge.
@@ -71,8 +94,9 @@ the engine output and source map. ViewComponent initializers and types are untou
 - Display-only Sorbet types such as shapes, tuples, attached classes and unresolved type members.
 
 This is source analysis, not a proof about arbitrary metaprogramming. Runtime method replacement,
-reflective writes hidden inside other objects, and template helpers that secretly mutate controller
-ivars are outside the supported contract. Refresh snapshots after changing callback registrations,
+reflective writes hidden inside other objects, library methods that write an ivar the app also
+assigns (beyond the exceptions above, including a library calling an app override that does), and
+template helpers that secretly mutate controller ivars are outside the supported contract. Refresh snapshots after changing callback registrations,
 including registrations in initializers. No controller source or type result cache persists between
 checks. In the editor, Ruby/RBI changes withdraw inferred types until restart with a fresh snapshot.
 

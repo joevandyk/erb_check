@@ -41,8 +41,9 @@ app/controllers/orders_controller.rb:40: Renders app/views/orders/_card.html.erb
   ```
 - **Controller instance variables** get Sorbet's types when supported assignments and the effective
   callback chain establish them before rendering. Inherited actions, callback order and filters, skips,
-  early responses and literal renders participate. Different types reaching one template form a union;
-  a missing fact stays `T.untyped`. [Supported cases and limits](docs/controller-ivars.md).
+  early responses, `respond_to` blocks and literal renders participate, and guards such as
+  `return redirect_to(orders_path) unless @order` narrow nil away. Different types reaching one template
+  form a union; a missing fact stays `T.untyped`. [Supported cases and limits](docs/controller-ivars.md).
 - **Output identical to Rails.** Templates compile with Rails' own Erubi handler, or with Herb for the
   formats your app compiles with Herb, byte for byte: Rails main's Herb handler, or ReActionView's with
   `config.intercept_erb = true`. `.html.herb` templates compile with Herb.

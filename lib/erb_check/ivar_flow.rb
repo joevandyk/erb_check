@@ -10,6 +10,15 @@ module ErbCheck
   class IvarFlow
     State = Data.define(:values, :rendered, :returned)
 
+    # Library calls that write or remove ivars, or run code chosen at runtime (by name, on self, or
+    # Devise's helpers setting @current_<scope>). Every other method outside the app is assumed to
+    # leave the controller's ivars alone.
+    DYNAMIC = %i[
+      send public_send __send__ method public_method instance_variable_set remove_instance_variable
+      instance_exec instance_eval class_eval module_eval eval tap then yield_self try try!
+      sign_in sign_out sign_out_all_scopes bypass_sign_in
+    ].to_set.freeze
+
     def initialize(config, snapshot, graph)
       @config, @graph = config, graph
       @controllers = snapshot.fetch("controllers").to_h { |c| [c["name"], c] }
@@ -106,7 +115,12 @@ module ErbCheck
       return unless location
 
       file, line = location
-      definitions = (@trees[file] ||= begin
+      node = definitions(file)[[name, line]]
+      [file, node] if node
+    end
+
+    def definitions(file)
+      @trees[file] ||= begin
         found = {}
         walk(Prism.parse_file(@config.path(file)).value) do |node|
           next unless node.is_a?(Prism::DefNode) && node.receiver.nil?
@@ -115,14 +129,22 @@ module ErbCheck
           found[key] = found.key?(key) ? nil : node
         end
         found
-      end)
-      node = definitions[[name, line]]
-      [file, node] if node
+      end
+    end
+
+    # What `super` in `name` can reach: every other app definition of it, or none for a library method.
+    def supers(name)
+      current = definition(name)&.last
+      @metadata["sources"].keys.flat_map do |file|
+        definitions(file).filter_map { |(found, _), node| node if found == name && node && !node.equal?(current) }
+      end
     end
 
     def invoke(name, states)
       key = [name, states]
       return @memo[key] if @memo.key?(key)
+
+      return states if library?(name)
 
       found = name && definition(name)
       return states.map { |s| state({}, s.rendered, s.returned) } unless found && !@stack.include?(name)
@@ -154,16 +176,18 @@ module ErbCheck
           state(s.values.merge(node.name.to_s => value), s.rendered, s.returned)
         end
       when Prism::IfNode, Prism::UnlessNode
-        tested = execute(node.predicate, active)
         other = node.is_a?(Prism::IfNode) ? node.subsequent : node.else_clause
-        truthy, falsey = branches(node.predicate, tested)
+        truthy, falsey = test(node.predicate, active)
         truthy, falsey = falsey, truthy if node.is_a?(Prism::UnlessNode)
         merge(execute(node.statements, truthy) + execute(other, falsey))
       when Prism::ElseNode
         execute(node.statements, active)
-      when Prism::AndNode, Prism::OrNode
-        left = execute(node.left, active)
-        merge(left + execute(node.right, left))
+      when Prism::AndNode
+        truthy, falsey = test(node.left, active)
+        merge(falsey + execute(node.right, truthy))
+      when Prism::OrNode
+        truthy, falsey = test(node.left, active)
+        merge(truthy + execute(node.right, falsey))
       when Prism::ReturnNode
         execute(node.arguments, active).map { |s| state(s.values, s.rendered, true) }
       when Prism::CallNode
@@ -181,12 +205,38 @@ module ErbCheck
     end
 
     def call(node, states)
+      return respond(node, states) if respond?(node)
       return unknown(node, states) if node.block
 
       states = execute(node.receiver, states)
       states = execute(node.arguments, states)
       stopped, states = states.partition(&:returned)
       merge(stopped + dispatch(node, states))
+    end
+
+    # `respond_to do |format| format.html { ... }; format.json; end` evaluates every format's arguments,
+    # then runs the matching format's block, or none and falls through. No match raises.
+    def respond?(node)
+      block = node.block
+      return false unless node.name == :respond_to && node.receiver.nil? && !node.arguments &&
+                          block.is_a?(Prism::BlockNode) && block.body.is_a?(Prism::StatementsNode)
+
+      params = block.parameters&.parameters
+      return false unless params && params.requireds.size == 1 && params.requireds.first.is_a?(Prism::RequiredParameterNode) &&
+                          params.optionals.empty? && params.rest.nil? && params.posts.empty?
+
+      collector = params.requireds.first.name
+      block.body.body.all? do |format|
+        format.is_a?(Prism::CallNode) && format.receiver.is_a?(Prism::LocalVariableReadNode) &&
+          format.receiver.name == collector && (format.block.nil? || format.block.is_a?(Prism::BlockNode)) &&
+          !contains?(format.block, Prism::NextNode) && !contains?(format.block, Prism::BreakNode)
+      end
+    end
+
+    def respond(node, states)
+      formats = node.block.body.body
+      states = formats.reduce(states) { |list, format| execute(format.arguments, list) }
+      merge(formats.flat_map { |format| format.block ? execute(format.block.body, states) : states })
     end
 
     def dispatch(node, states)
@@ -200,7 +250,7 @@ module ErbCheck
         key = [@controller["name"], "#{@config.path(@file)}:#{node.location.start_line}"]
         @records[key].concat(states.map(&:values))
         states.map { |s| state(s.values, s.rendered || node.name == :render, s.returned) }
-      when :redirect_to, :redirect_back, :head
+      when :redirect_to, :redirect_back, :redirect_back_or_to, :head, :send_data, :send_file, :send_stream
         states.map { |s| state(s.values, true, s.returned) }
       when :raise, :fail
         []
@@ -217,21 +267,204 @@ module ErbCheck
 
         @records[[@controller["name"], "#{@config.path(@file)}:#{child.location.start_line}"]] << {}
       end
-      result = states.map { |s| state({}, s.rendered, s.returned) }
-      result += states.map { |s| state({}, s.rendered, true) } if contains?(node, Prism::ReturnNode)
+      found = effects(node)
+      result = states.map { |s| state(forget(s.values, found), s.rendered, s.returned) }
+      result += result.map { |s| state(s.values, s.rendered, true) } if contains?(node, Prism::ReturnNode)
       result
     end
 
-    def branches(predicate, states)
-      return [states, []] if predicate.is_a?(Prism::TrueNode)
-      return [[], states] if predicate.is_a?(Prism::FalseNode) || predicate.is_a?(Prism::NilNode)
+    # Split states on a condition. Narrow only where Ruby guarantees it: @x isn't nil on the side where
+    # `@x`, `@x.present?`, `@x&.m`, `!@x.nil?` or `!@x.blank?` held.
+    def test(node, states)
+      case node
+      when Prism::TrueNode then [states, []]
+      when Prism::FalseNode, Prism::NilNode then [[], states]
+      when Prism::ParenthesesNode
+        body = node.body
+        return guess(node, states) unless body.is_a?(Prism::StatementsNode) && body.body.size == 1
 
-      # Don't carry a nullable type past a guard we haven't proved. In particular, missing guard
-      # analysis must not create a nil error after `return unless @order` or `@order.present?`.
-      reads = []
-      walk(predicate) { |n| reads << n.name.to_s if n.is_a?(Prism::InstanceVariableReadNode) }
-      widened = states.map { |s| state(s.values.reject { |name, _| reads.include?(name) }, s.rendered, s.returned) }
-      [widened, widened]
+        test(body.body.first, states)
+      when Prism::AndNode
+        truthy, falsey = test(node.left, states)
+        right_truthy, right_falsey = test(node.right, truthy)
+        [right_truthy, merge(falsey + right_falsey)]
+      when Prism::OrNode
+        truthy, falsey = test(node.left, states)
+        right_truthy, right_falsey = test(node.right, falsey)
+        [merge(truthy + right_truthy), right_falsey]
+      when Prism::InstanceVariableReadNode
+        [non_nil(states, node.name.to_s), states]
+      when Prism::CallNode
+        return test(node.receiver, states).reverse if node.name == :! && node.receiver && !node.arguments
+        return guess(node, states) unless node.receiver.is_a?(Prism::InstanceVariableReadNode) && !node.block
+
+        name = node.receiver.name.to_s
+        if node.safe_navigation? || (node.name == :present? && !node.arguments)
+          tested = forget_reads(execute(node, states), node.arguments)
+          [non_nil(tested, name), tested]
+        elsif %i[nil? blank?].include?(node.name) && !node.arguments
+          tested = execute(node, states)
+          [tested, non_nil(tested, name)]
+        else
+          guess(node, states)
+        end
+      else
+        guess(node, states)
+      end
+    end
+
+    # A condition we can't read may still guard an ivar it reads (`return if order_missing?`), so a
+    # nilable or union type it reads doesn't survive it on either side.
+    def guess(node, states)
+      tested = forget_reads(execute(node, states), node)
+      [tested, tested]
+    end
+
+    def forget_reads(states, node)
+      return states unless node
+
+      found = effects(node)
+      found &&= [found.first, Set.new]
+      states.map { |s| state(forget(s.values, found), s.rendered, s.returned) }
+    end
+
+    def forget(values, found)
+      return {} unless found
+
+      reads, writes = found
+      values.reject { |name, type| writes.include?(name) || (reads.include?(name) && union(type).size > 1) }
+    end
+
+    def non_nil(states, name)
+      states.map do |s|
+        next s if s.returned || !s.values.key?(name)
+
+        members = union(s.values[name]) - ["::NilClass"]
+        values = s.values.except(name)
+        values[name] = type(members) unless members.empty?
+        state(values, s.rendered, s.returned)
+      end
+    end
+
+    def type(members)
+      members = members.uniq.sort
+      others = members - ["::NilClass"]
+      inner = others.size == 1 ? others.first : "T.any(#{others.join(', ')})"
+      others.size == members.size ? inner : "T.nilable(#{inner})"
+    end
+
+    def union(type)
+      (@unions ||= {})[type] ||= begin
+        members = lambda do |node|
+          if node.is_a?(Prism::CallNode) && node.receiver&.slice == "T" && %i[any nilable].include?(node.name)
+            node.arguments.arguments.flat_map { |arg| members.(arg) } + (node.name == :nilable ? ["::NilClass"] : [])
+          else
+            [node.slice]
+          end
+        end
+        members.(Prism.parse(type).value.statements.body.first).uniq.sort
+      end
+    end
+
+    # Ivars a node may read and write, itself or through app methods it calls; nil when unbounded.
+    def effects(node, seen = Set.new, method = @stack.last)
+      reads, writes = Set.new, Set.new
+      harmless_self = {}.compare_by_identity
+      walk(node) do |n|
+        case n
+        when Prism::InstanceVariableReadNode
+          reads << n.name.to_s
+        when Prism::LocalVariableReadNode
+          # `user = @user = User.find_by(...)` makes a test of `user` a test of @user.
+          next unless method && !seen.include?("local #{method} #{n.name}")
+
+          seen << "local #{method} #{n.name}"
+          assignments(method, n.name).each do |value|
+            found_reads, found_writes = effects(value, seen, method)
+            return nil unless found_reads
+
+            reads.merge(found_reads).merge(found_writes)
+          end
+        when Prism::InstanceVariableWriteNode, Prism::InstanceVariableTargetNode
+          writes << n.name.to_s
+        when Prism::InstanceVariableOrWriteNode, Prism::InstanceVariableAndWriteNode,
+             Prism::InstanceVariableOperatorWriteNode
+          reads << n.name.to_s
+          writes << n.name.to_s
+        when Prism::DefNode
+          return nil unless n.equal?(node)
+        when Prism::SuperNode, Prism::ForwardingSuperNode
+          return nil unless method
+
+          next if seen.include?("super #{method}")
+
+          seen << "super #{method}"
+          supers(method).each do |found|
+            found_reads, found_writes = effects(found, seen, method)
+            return nil unless found_writes
+
+            reads.merge(found_reads)
+            writes.merge(found_writes)
+          end
+        when Prism::SelfNode
+          # self handed to another object can be written through.
+          return nil unless harmless_self.key?(n)
+        when Prism::BlockArgumentNode
+          # `&handler` may be a closure created elsewhere that writes ivars.
+          return nil unless n.expression.nil? || n.expression.is_a?(Prism::SymbolNode)
+        when Prism::CallNode
+          receiver = n.receiver
+          if receiver.is_a?(Prism::ConstantReadNode) && receiver.name == :T
+            # T.bind(self, ...) and T.cast are no-ops at runtime.
+            n.arguments&.arguments&.each { |arg| harmless_self[arg] = true }
+            next
+          end
+          harmless_self[receiver] = true if receiver.is_a?(Prism::SelfNode)
+          # A local can hold a closure that writes ivars, or self (when its assignment reads self, the
+          # local's read is already unbounded; an app method's name is checked as a call on self).
+          local = receiver.is_a?(Prism::LocalVariableReadNode)
+          return nil if local && n.name == :call
+          next unless receiver.nil? || receiver.is_a?(Prism::SelfNode) || (local && @metadata["methods"].key?(n.name.to_s))
+
+          name = n.name.to_s
+          next if library?(name) || seen.include?(name)
+
+          seen << name
+          found = definition(name) or return nil
+          found_reads, found_writes = effects(found.last, seen, name)
+          return nil unless found_writes
+
+          reads.merge(found_reads)
+          writes.merge(found_writes)
+        end
+      end
+      [reads, writes]
+    end
+
+    # The values a method assigns to a local; a multiple assignment's whole right-hand side.
+    def assignments(method, name)
+      found = definition(method)&.last
+      return [] unless found
+
+      values = []
+      walk(found) do |n|
+        values << n.value if n.is_a?(Prism::LocalVariableWriteNode) && n.name == name
+        values << n.value if n.is_a?(Prism::MultiWriteNode) && contains_local?(n, name)
+      end
+      values
+    end
+
+    def contains_local?(node, name)
+      (node.is_a?(Prism::LocalVariableTargetNode) && node.name == name) ||
+        node.compact_child_nodes.any? { |child| contains_local?(child, name) }
+    end
+
+    # A method defined outside the app (Rails, a gem) that isn't an action, a dynamic call, or one an
+    # app-defined method_missing could answer.
+    def library?(name)
+      methods = @metadata["methods"]
+      name && !methods.key?(name) && !methods.key?("method_missing") && !DYNAMIC.include?(name.to_sym) &&
+        !@controller["actions"].include?(name)
     end
 
     def contains?(node, klass)
@@ -255,8 +488,8 @@ module ErbCheck
         types = values.map { |v| v[name] }
         next if types.any?(&:nil?)
 
-        types = types.uniq.sort
-        result[name] = types.size == 1 ? types.first : "T.any(#{types.join(', ')})"
+        types = types.uniq
+        result[name] = types.size == 1 ? types.first : type(types.flat_map { |type| union(type) })
       end
     end
 

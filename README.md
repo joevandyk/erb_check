@@ -1,5 +1,7 @@
 # erb_check
 
+**Website, with examples and a migration guide: [joevandyk.github.io/erb_check](https://joevandyk.github.io/erb_check/)**
+
 Sorbet type-checks Ruby files but not the Ruby in your ERB templates, and it won't
 ([sorbet#8148](https://github.com/sorbet/sorbet/issues/8148)). erb_check compiles each template the way
 Rails does, runs Sorbet over the result with the rest of your app, and reports each error at the

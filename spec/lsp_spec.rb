@@ -139,6 +139,38 @@ RSpec.describe ErbCheck::LSP do
     end
   end
 
+  it "leaves a component's .rb file to Sorbet, without its inline template's errors" do
+    component = "app/components/card_component.rb"
+    source = <<~RUBY
+      # typed: true
+      class CardComponent
+        def self.erb_template(source); end
+        erb_template <<~ERB
+          <%= 1.nope %>
+        ERB
+        def title = 1
+      end
+    RUBY
+    with_app("stubs.rbi" => STUBS_RBI, component => source) do |root|
+      config = ErbCheck::Config.new(root, { "roots" => %w[app/components], "route_helper_modules" => [],
+                                            "sorbet" => [sorbet_binary, "--no-config", "--silence-dev-message", "--dir", "."] })
+      FileUtils.mkdir_p(config.output_path)
+      File.write(config.output_path("snapshot.json"), JSON.generate(
+        snapshot(controllers: [], components: [{ "name" => "CardComponent", "file" => component, "templates" => [], "slot_methods" => [] }]),
+      ))
+      editor = Editor.new(root, config)
+      editor.request("initialize", "processId" => nil, "rootUri" => "file://#{root}", "capabilities" => {})
+      editor.notify("initialized", {})
+      editor.notify("textDocument/didOpen", "textDocument" => { "uri" => editor.uri(component), "languageId" => "ruby",
+                                                                "version" => 1, "text" => source.sub("title = 1", "title = 1.ruby_nope") })
+
+      # Sorbet's error in the unsaved Ruby, and none from the template, which would point into generated code.
+      expect(editor.diagnostics_for(component, &:any?).map { |d| d["message"] }).to match([start_with("Method `ruby_nope` does not exist")])
+      expect(Dir.glob("sorbet/erb_check/generated/**/*.rb", base: root)).to be_empty
+      editor.finish # Sorbet exits non-zero with an error outstanding in Ruby.
+    end
+  end
+
   it "checks a template as the editor types, at the template's positions" do
     files = {
       "stubs.rbi" => STUBS_RBI,

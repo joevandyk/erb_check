@@ -41,6 +41,10 @@ ROWS = [
   ("private inferred type escapes", G+"ivar_types.rb", "usable = validate(found.values.uniq, dir, ignores, sites.keys.map(&:first).uniq)", "usable = found.values.uniq", 1),
   ("nested definitions executed", G+"ivar_flow.rb", "           Prism::DefNode, Prism::ClassNode, Prism::ModuleNode, Prism::LambdaNode, Prism::DefinedNode", "           Prism::ClassNode, Prism::ModuleNode, Prism::LambdaNode, Prism::DefinedNode", 1),
   ("singleton mistaken for instance method", G+"ivar_flow.rb", "node.is_a?(Prism::DefNode) && node.receiver.nil?", "node.is_a?(Prism::DefNode)", 1),
+  ("inline indentation ignored", G+"inline_template.rb", "file: content.start_offset + written.bytesize - text.bytesize", "file: content.start_offset", 1),
+  ("inline lines not split", G+"inline_template.rb", "length: to - from)", "length: segment.length)", 1),
+  ("inline errors not baselined", G+"diagnostics.rb", "contexts: unit ? unit[\"controllers\"] : [], template: true)", "contexts: unit ? unit[\"controllers\"] : [], template: false)", 1),
+  ("inline template in the editor", G+"lsp.rb", "@compiler.programs_by_template.partition { |path, _| @compiler.inline?(path) }", "@compiler.programs_by_template.partition { |path, _| false }", 1),
 ]
 only = sys.argv[1:]
 missed = []

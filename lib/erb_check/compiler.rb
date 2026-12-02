@@ -28,7 +28,7 @@ module ErbCheck
       @config = config
       @snapshot = JSON.parse(File.read(config.output_path("snapshot.json")))
       @inventory = Inventory.new(config.app_root, config.roots)
-      @templates = @inventory.templates
+      @templates = @inventory.templates.dup
       @sources = @templates.to_h { |t| [t.path, @inventory.source(t)] }
       @registry = ContextRegistry.new(@snapshot, route_helper_modules: config.route_modules)
       @components = @snapshot.fetch("components").each_with_object({}) do |c, map|
@@ -37,6 +37,7 @@ module ErbCheck
       @herb_formats = @snapshot.fetch("herb_formats")
       @units = []
       @findings = []
+      @inline = inline_templates
       @skipped = {}
       @programs_by_template = {}
       @compiled = {}
@@ -131,7 +132,31 @@ module ErbCheck
                   source: writer.source, map: writer.source_map(template_path: template.path, generated_path: generated))
     end
 
+    # Whether the template is a component's inline `erb_template`, checked from its .rb file.
+    def inline?(path)
+      @inline.key?(path)
+    end
+
     private
+
+    # Each component's inline ERB template under a template root, by its .rb file, added to the templates.
+    def inline_templates
+      @snapshot.fetch("components").each_with_object({}) do |component, found|
+        path = component["file"]
+        root = @config.roots.find { |r| path.start_with?("#{r}/") }
+        next unless root && File.file?(@config.path(path))
+
+        inline = InlineTemplate.find(File.read(@config.path(path)), component["name"]) or next
+        template = TemplateId.parse(path, root:)
+        @templates << template
+        @sources[path] = inline.source
+        @components[path] = component["name"]
+        found[path] = inline
+      rescue InlineTemplate::Unmappable => e
+        @findings << Finding.new(path:, line: e.line, column: 0, code: "ERB0001",
+                                 message: "erb_check couldn't compile this template: #{e.message}")
+      end
+    end
 
     def local_types_class(path)
       "::ErbCheck::Generated::L#{Digest::SHA256.hexdigest(path)[0, 12]}"
@@ -265,7 +290,8 @@ module ErbCheck
       wraps = receiver ? [] : value_checks(template, source, controllers)
       writer.engine_output(result, wraps:).synthetic("\n  end\nend\n")
       Program.new(unit: Unit.new(template: template.path, context:, controllers: controllers.first(5), locals:, generated:),
-                  source: writer.source, map: writer.source_map(template_path: template.path, generated_path: generated))
+                  source: writer.source, map: writer.source_map(template_path: template.path, generated_path: generated,
+                                                                inline: @inline[template.path]))
     rescue CompileError => e
       @findings << Finding.new(path: template.path, line: 1, column: 0, code: "ERB0001",
                                message: "erb_check couldn't compile this template: #{e.message}")

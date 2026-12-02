@@ -103,8 +103,12 @@ module ErbCheck
       end
 
       @compiler = Compiler.new(@config).compile
-      @templates = @compiler.programs_by_template.keys.to_set
-      @compiler.programs_by_template.each do |path, programs|
+      # A component's .rb file is Sorbet's to check, so its inline template isn't checked as you type. Its programs
+      # leave the directory Sorbet reads, or Sorbet would report their errors against generated files.
+      inline, compiled = @compiler.programs_by_template.partition { |path, _| @compiler.inline?(path) }
+      inline.each { |_, programs| programs.each { |p| FileUtils.rm_f(@config.path(p.unit.generated)) } }
+      @templates = compiled.to_h.keys.to_set
+      compiled.each do |path, programs|
         @texts[path] = Text.new(File.binread(@config.path(path)))
         @current[path] = programs.map { |p| p.unit.generated }
         programs.each { |p| @programs[p.unit.generated] = p }

@@ -66,9 +66,11 @@ module ErbCheck
       synthetic(src.byteslice(emitted..))
     end
 
-    def source_map(template_path:, generated_path:)
-      SourceMap.new(template_path:, generated_path:, segments: @segments,
-                    template_source: @template, generated_source: @source)
+    # With `inline`, the template was copied out of a component's .rb file, and the map points into that file.
+    def source_map(template_path:, generated_path:, inline: nil)
+      segments = inline ? @segments.flat_map { |segment| inline.relocate(segment) } : @segments
+      SourceMap.new(template_path:, generated_path:, segments:,
+                    template_source: inline ? inline.file_source : @template, generated_source: @source)
     end
 
     private

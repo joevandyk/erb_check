@@ -80,6 +80,8 @@ module ErbCheck
       columns = caret_columns(block[:lines])
       message = normalize(header[:message])
       detail = generated?(path) ? normalize(map_detail(block[:lines])) : block[:lines].map { |l| without_dot(l) }.join("\n")
+      # Sorbet ends every error but its last with a blank line, so which one has it depends on its thread order.
+      detail = detail.sub(/\n+\z/, "")
       return Diagnostic.new(path:, line:, column: nil, code: header[:code], message:, detail:, contexts: [], template: false) unless generated?(path)
 
       unit = @units[path]

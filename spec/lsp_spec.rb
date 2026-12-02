@@ -64,8 +64,17 @@ RSpec.describe ErbCheck::LSP do
         .dig("params", "diagnostics")
     end
 
+    # Ends the session the way an editor does, and fails unless the server exits 0 as the LSP spec requires.
     def finish
       request("shutdown", nil)
+      notify("exit", nil)
+      status = Timeout.timeout(30) { @proxy.value }
+      raise "erb_check lsp exited #{status.inspect} after shutdown and exit" unless status == 0
+
+      status
+    end
+
+    def exit_without_shutdown
       notify("exit", nil)
       Timeout.timeout(30) { @proxy.value }
     end
@@ -191,6 +200,22 @@ RSpec.describe ErbCheck::LSP do
     end
   end
 
+  it "exits 1 when the editor exits without shutting down first, as the LSP spec says" do
+    files = { "stubs.rbi" => STUBS_RBI, "app/views/widgets/show.html.erb" => BROKEN,
+              "app/controllers/widgets_controller.rb" => "# typed: true\nclass WidgetsController < ActionController::Base\n  def show; end\nend\n" }
+    with_app(files) do |root|
+      config = ErbCheck::Config.new(root, { "roots" => %w[app/views], "route_helper_modules" => [],
+                                            "sorbet" => [sorbet_binary, "--no-config", "--silence-dev-message", "--dir", "."] })
+      FileUtils.mkdir_p(config.output_path)
+      File.write(config.output_path("snapshot.json"),
+                 JSON.generate(snapshot(controllers: [{ name: "WidgetsController", path: "widgets", actions: %w[show] }])))
+      editor = Editor.new(root, config)
+      editor.request("initialize", "processId" => nil, "rootUri" => "file://#{root}", "capabilities" => {})
+      editor.notify("initialized", {})
+      expect(editor.exit_without_shutdown).to eq(1)
+    end
+  end
+
   it "reads the generated programs from their directory when sorbet/config ignores it" do
     files = {
       "stubs.rbi" => STUBS_RBI,
@@ -258,7 +283,8 @@ RSpec.describe ErbCheck::LSP do
       # Sorbet's error in the unsaved Ruby, and none from the template, which would point into generated code.
       expect(editor.diagnostics_for(component, &:any?).map { |d| d["message"] }).to match([start_with("Method `ruby_nope` does not exist")])
       expect(Dir.glob("sorbet/erb_check/generated/**/*.rb", base: root)).to be_empty
-      editor.finish # Sorbet exits non-zero with an error outstanding in Ruby.
+      # Sorbet itself exits 100 here, with an error outstanding; the session still ended cleanly.
+      editor.finish
     end
   end
 

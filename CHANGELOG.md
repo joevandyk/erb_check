@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- `snapshot` asks the ERB handler the app registered which engine it compiles with, so an app on Rails 7.1 to
+  8.1 that compiles with Herb through ReActionView's `intercept_erb` is checked with Herb, in development
+  (where filename comments and ReActionView's debug mode wrap the output) as well as in test. A handler whose
+  output is neither Erubi's nor Herb's fails the snapshot, naming the handler.
+- `.html.herb` templates (ReActionView's `herb` handler) are checked, compiled with Herb.
+
 ## 0.1.0 (2026-12-01)
 
 - `check` and `baseline` name the generated files to Sorbet, so `sorbet/config` can ignore `sorbet/erb_check/`,

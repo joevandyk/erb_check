@@ -201,6 +201,27 @@ RSpec.describe "erb_check check" do
     expect(finding.to_s).to eq("a.html.erb:1: m [ERB1001]")
   end
 
+  it "checks a .herb template, compiled with Herb, in an app whose ERB compiles with Erubi" do
+    app = files.merge("app/views/widgets/_teaser.html.herb" => <<~ERB)
+      <%# locals: (widget:) -%>
+      <%# locals_sig: widget: ::Widget %>
+      <p><%= widget.nmae %></p>
+      <p><%= widget.count %></p>
+    ERB
+    with_app(app) do |root|
+      diagnostics, = check(root, app_snapshot.merge("herb_formats" => []))
+      lines = diagnostics.map { |d| "#{d.path}:#{d.line}:#{d.column&.+(1)} #{d.message}" }
+      expect(lines).to include(
+        "#{at(app, 'app/views/widgets/_teaser.html.herb', 3, 'nmae')} Method `nmae` does not exist on `Widget`",
+      )
+      expect(lines.grep(/_teaser/).size).to eq(1)
+      # Herb strips the tag's spaces from the code it emits; Erubi keeps them.
+      program = File.read(Dir.glob(File.join(root, "sorbet/erb_check/generated/**/_teaser.html.herb.*.rb")).first)
+      expect(program).to include("append=(widget.nmae)")
+      expect(program).not_to include("( widget.nmae )")
+    end
+  end
+
   it "reports a clean app as clean" do
     clean = {
       "stubs.rbi" => STUBS, "app/controllers/widgets_controller.rb" => CONTROLLERS["app/controllers/widgets_controller.rb"],

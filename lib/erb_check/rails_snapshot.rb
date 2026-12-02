@@ -8,6 +8,8 @@ module ErbCheck
   # and mailer's lookup prefixes, layout, helper chain and helper_methods, and each component's sidecar
   # templates and slot methods. Taken once with `erb_check snapshot`; compiling templates never boots Rails.
   class RailsSnapshot
+    class Error < StandardError; end
+
     FORMATS = %w[html turbo_stream text js json xml css].freeze
 
     def self.capture(root = ::Rails.root.to_s)
@@ -34,15 +36,31 @@ module ErbCheck
 
     private
 
-    # The formats the app compiles with Herb, found by compiling a probe with its real handler.
+    # The formats the app compiles with Herb, found by compiling a probe with the ERB handler the app registered
+    # (ReActionView's `intercept_erb` swaps it in when ActionView loads). Development wraps the engine's output in
+    # filename comments, and ReActionView's debug mode routes each tag through Herb's runtime, so the probe looks
+    # for the engine's output inside the handler's.
     def herb_formats
-      handler = ::ActionView::Template::Handlers::ERB.new
+      ::ActionView::Base
+      handler = ::ActionView::Template.registered_template_handler(:erb)
       probe = "<p>\n<%= value %>\n</p>\n"
+      identifier = File.join(@root, "app/views/erb_check_probe.html.erb")
       FORMATS.select do |format|
-        template = ::ActionView::Template.new(probe, "probe", handler, locals: [], format: format.to_sym)
-        handler.call(template, probe) ==
-          Backends.compile(probe, format:, herb_formats: [format], filename: "probe").src
+        template = ::ActionView::Template.new(probe, identifier, handler, locals: [], format: format.to_sym)
+        herb_compiled?(handler.call(template, probe), probe, format, handler)
       end
+    end
+
+    def herb_compiled?(compiled, probe, format, handler)
+      engine_output = lambda do |herb|
+        Backends.compile(probe, format:, herb_formats: herb ? [format] : [], filename: "probe").src
+                .delete_suffix("@output_buffer")
+      end
+      return false if compiled.include?(engine_output.call(false))
+      return true if compiled.include?(engine_output.call(true)) || compiled.include?("::Herb::Engine::Runtime")
+
+      raise Error, "erb_check can't tell whether #{handler.inspect} compiles #{format} templates with Erubi or " \
+                   "Herb. It compiled\n#{probe}to\n#{compiled}"
     end
 
     # controller_paths the app's routes (and its engines' routes) send requests to.

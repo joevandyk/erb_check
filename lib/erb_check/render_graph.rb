@@ -336,7 +336,7 @@ module ErbCheck
 
     def add(template, controller, locals, caller)
       @renders_pages << controller if !template.partial? && !template.layout? && @controllers.key?(controller) &&
-                                      !caller.include?(".erb:")
+                                      !caller.match?(/\.h?erb:/)
       @usages[template.path].add?(Usage.new(controller:, locals: locals&.uniq&.sort, caller:, guessed: !!@guessing))
     end
 

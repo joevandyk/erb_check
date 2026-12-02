@@ -37,6 +37,10 @@ module ErbCheck
     AUTOCORRECT = /\A\s*(?:Autocorrect: Use `-a` to autocorrect|\S+:\d+: (?:Replace with|Insert|Delete)\b)/
     COMPILER_FAILURE = "ERB0002"
     UNREACHABLE = "7006"
+    # Errors that say code is more than this program needs: unreachable, or `&.` on a value that can't be nil.
+    # A template checked in several contexts needs that code wherever one of them reaches it, so these count
+    # only when every program of the template reports them.
+    NEEDLESS = [UNREACHABLE, "7034"].freeze
 
     attr_reader :diagnostics, :error_count
 
@@ -48,6 +52,7 @@ module ErbCheck
       units_file = config.output_path("units.json")
       JSON.parse(File.read(units_file)).each { |u| @units[u["generated"]] = u } if File.exist?(units_file)
       @units.each_value { |u| @controllers[u["template"]] |= u["controllers"] }
+      @programs = @units.values.map { |u| u["template"] }.tally
     end
 
     # Sorbet's threads print errors in any order; erb_check prints them in the same order every run.
@@ -66,7 +71,7 @@ module ErbCheck
           blocks.last[:lines] << line
         end
       end
-      @diagnostics = merge(blocks.map { |block| map_block(block) })
+      @diagnostics = merge(blocks.map { |block| [block[:header][:path].delete_prefix("./"), map_block(block)] })
       self
     end
 
@@ -130,13 +135,25 @@ module ErbCheck
 
     def without_dot(line) = line.sub(%r{\A(\s*)\./}, '\1')
 
+    # `list` pairs each diagnostic with the file Sorbet reported it in.
     def merge(list)
-      merged = list.group_by { |d| [d.path, d.line, d.column, d.code, d.message] }.map do |_, same|
+      groups = list.group_by { |(_, d)| [d.path, d.line, d.column, d.code, d.message] }.values
+      merged = groups.reject { |pairs| needed_elsewhere?(pairs) }.map do |pairs|
+        same = pairs.map(&:last)
         contexts = same.flat_map(&:contexts).uniq.sort
         unaffected = contexts.empty? ? [] : @controllers[same.first.path].sort - contexts
         same.first.with(contexts:, unaffected:)
       end
       self.class.sort(merged)
+    end
+
+    # A needless-code error that some of a template's programs report and others don't: another context runs it.
+    def needed_elsewhere?(pairs)
+      diagnostic = pairs.first.last
+      return false unless NEEDLESS.include?(diagnostic.code)
+
+      programs = pairs.map(&:first).select { |file| @units.key?(file) }.uniq.size
+      programs.positive? && programs < @programs[diagnostic.path]
     end
 
     def normalize(message) = self.class.normalize(message)

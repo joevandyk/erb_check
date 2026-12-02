@@ -65,6 +65,12 @@ RSpec.describe ErbCheck::LSP do
     end
 
     # Ends the session the way an editor does, and fails unless the server exits 0 as the LSP spec requires.
+    # The last diagnostics published for `path` among the messages read so far.
+    def latest_diagnostics_for(path)
+      @seen.reverse.find { |m| m["method"] == "textDocument/publishDiagnostics" && m.dig("params", "uri") == uri(path) }
+           &.dig("params", "diagnostics")
+    end
+
     def finish
       request("shutdown", nil)
       notify("exit", nil)
@@ -81,6 +87,40 @@ RSpec.describe ErbCheck::LSP do
   end
 
   def at(line, character) = { "line" => line, "character" => character }
+
+  it "shows code dead in one context only when every context that has reported finds it dead" do
+    panel = "app/views/shared/_panel.html.erb"
+    files = {
+      "stubs.rbi" => STUBS_RBI,
+      "app/controllers/widgets_controller.rb" => "# typed: true\nclass WidgetsController < ActionController::Base\n  def show; end\nend\n",
+      "app/controllers/gadgets_controller.rb" => "# typed: true\nclass GadgetsController < ActionController::Base\n  def show; end\nend\n",
+      "app/views/widgets/show.html.erb" => "<%= render 'shared/panel' %>\n",
+      "app/views/gadgets/show.html.erb" => "<%= render 'shared/panel' %>\n",
+      panel => "<% if maybe_widget %>yes<% else %><%= 'none' %><% end %>\n<%= maybe_widget&.count %>\n" \
+               "<% if 1 %>a<% else %><%= 'dead' %><% end %>\n",
+    }
+    with_app(files) do |root|
+      config = ErbCheck::Config.new(root, { "roots" => %w[app/views], "route_helper_modules" => [],
+                                            "sorbet" => [sorbet_binary, "--no-config", "--silence-dev-message", "--dir", "."] })
+      FileUtils.mkdir_p(config.output_path)
+      data = snapshot(controllers: [
+        { name: "WidgetsController", path: "widgets", actions: %w[show], helper_methods: [%w[maybe_widget Widget]] },
+        { name: "GadgetsController", path: "gadgets", actions: %w[show], helper_methods: [["maybe_widget", "T.nilable(Widget)"]] },
+      ])
+      File.write(config.output_path("snapshot.json"), JSON.generate(data))
+      editor = Editor.new(root, config)
+      editor.request("initialize", "processId" => nil, "rootUri" => "file://#{root}", "capabilities" => {})
+      editor.notify("initialized", {})
+
+      editor.wait_for { |m| m["method"] == "textDocument/publishDiagnostics" && m.dig("params", "uri") == editor.uri(panel) }
+      # Sorbet answers after it has published every program's diagnostics from the first check.
+      editor.request("textDocument/hover", "textDocument" => { "uri" => editor.uri(panel) }, "position" => at(2, 6))
+      shown = editor.latest_diagnostics_for(panel).map { |d| [d.dig("range", "start", "line"), d["code"].to_s, d["message"].lines.first.strip] }
+      # Only line 3's dead branch: lines 1 and 2 are dead in WidgetsController's program, and GadgetsController's runs them.
+      expect(shown).to eq([[2, "7006", "This code is unreachable"]])
+      editor.finish
+    end
+  end
 
   it "withdraws controller ivar types when Ruby changes in the editor" do
     controller = "app/controllers/widgets_controller.rb"

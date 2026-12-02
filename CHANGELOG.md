@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- A template checked in several contexts no longer reports code as unreachable (7006), or `&.` as needless (7034),
+  when another context runs it; both are still reported when every context agrees.
+
 ## 0.4.0 (2026-12-02)
 
 - `erb_check suggest-sigs [--write] [paths]` suggests a `locals_sig` for each template that declares strict

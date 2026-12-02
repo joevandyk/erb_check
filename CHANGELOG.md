@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 (2026-12-02)
+
+Upgrading: more ivars now have types, so `check` can report errors 0.2.0 couldn't see, mostly nil columns and
+associations read on a typed ivar. Fix the real ones and `erb_check baseline` the rest.
 
 - `lsp` exits 0 after the editor shuts it down, instead of passing on Sorbet's 100 when the workspace has type
   errors; `check` no longer prints an extra blank line on some runs.

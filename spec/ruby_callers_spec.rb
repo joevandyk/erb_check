@@ -31,6 +31,8 @@ RSpec.describe "erb_check check on Ruby callers" do
           def fine
             render partial: "widgets/card", locals: { widget: Widget.new }
             render partial: "widgets/card", collection: [Widget.new], as: :widget
+            # The controller's own error, on a value's line, is Sorbet's to report, not a rejected local.
+            render partial: "widgets/card", locals: { widget: Widget.new.cuont }
           end
         end
       RUBY

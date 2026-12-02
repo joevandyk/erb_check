@@ -31,7 +31,8 @@ app/controllers/orders_controller.rb:40: Renders app/views/orders/_card.html.erb
   early responses and literal renders participate. Different types reaching one template form a union;
   a missing fact stays `T.untyped`. [Supported cases and limits](docs/controller-ivars.md).
 - **Output identical to Rails.** Templates compile with Rails' own Erubi handler, or with Herb for the
-  formats your app compiles with Herb, byte for byte.
+  formats your app compiles with Herb, byte for byte: Rails main's Herb handler, or ReActionView's with
+  `config.intercept_erb = true`. `.html.herb` templates compile with Herb.
 
 Locals without a `locals_sig` and controller instance variables without a proven type are `T.untyped`.
 Sorbet checks calls on what it can type: helpers, constants, typed locals and ivars, and chains from typed methods.

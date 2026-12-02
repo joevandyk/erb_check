@@ -167,7 +167,7 @@ module ErbCheck
       if ruby_changed?(message, uri) && @compiler.forget_ivar_types
         @texts.each { |template, text| sync(template, text.source) }
       end
-      return @server.write(message) unless path || uri&.end_with?(".erb")
+      return @server.write(message) unless path || uri&.match?(/\.h?erb\z/)
 
       case message["method"]
       when "textDocument/didOpen" then sync(path, message.dig("params", "textDocument", "text")) if path

@@ -246,8 +246,9 @@ module ErbCheck
       # One template's engine output is the same in every context; only the header differs.
       cached_source, result = @compiled[template.path]
       unless cached_source == source
-        result = Backends.compile(source, format: template.format || ("html" if receiver), herb_formats: @herb_formats,
-                                          filename: template.path)
+        format = template.format || ("html" if receiver)
+        herb_formats = template.handler == "herb" ? [format.to_s] : @herb_formats
+        result = Backends.compile(source, format:, herb_formats:, filename: template.path)
         @compiled[template.path] = [source, result]
       end
       writer = MappedWriter.new(source)

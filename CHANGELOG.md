@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `lsp` re-runs `erb_check snapshot` in the background when you save a file the snapshot reads (controllers,
+  helpers, mailers, components, routes), then re-checks the templates against it, so a new helper,
+  `helper_method` or component is known without restarting the editor's server. If the snapshot fails, the
+  server keeps the old one and shows the error.
 - A ViewComponent template written in its class with `erb_template` is checked in its component, with each
   error reported at its line and column in the `.rb` file, past the indentation a squiggly heredoc strips.
 

@@ -85,7 +85,7 @@ module ErbCheck
     end
 
     # Ruby edits can change both callback execution and Sorbet's return types. The editor cannot boot
-    # a fresh snapshot of unsaved Ruby, so withdraw these facts until the next server start.
+    # a fresh snapshot of unsaved Ruby, so withdraw these facts until the snapshot is next refreshed.
     def forget_ivar_types
       had_types = !@ivar_flow.nil?
       @ivar_flow = nil

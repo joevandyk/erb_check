@@ -99,8 +99,11 @@ The generated code, snapshot and RBIs go to `sorbet/erb_check/`; add it to `.git
 `erb_check lsp` runs Sorbet's language server and stands in front of it, so point your editor's Ruby
 *and* ERB files at it in place of `srb tc --lsp`. Ruby files behave exactly as under Sorbet. In a template
 you get Sorbet's errors as you type, before you save, plus hover, go to definition, references and
-completion on the template's Ruby. It needs a snapshot (`erb_check snapshot`) and reads it at start-up;
-restart it after you add a controller, helper or component. Neovim:
+completion on the template's Ruby. It needs a snapshot (`erb_check snapshot`) to start. When you save a
+controller, helper, mailer, component or routes file (or one changed while the server was stopped), it
+re-runs `erb_check snapshot` in the background and re-checks your templates against it, so a new helper or
+`helper_method` is known without a restart; saves made while that runs are picked up when it finishes. If
+the app fails to boot, the server keeps the last snapshot and shows the error. Neovim:
 
 ```lua
 vim.lsp.config("erb_check", {
@@ -112,8 +115,8 @@ vim.lsp.enable("erb_check")
 ```
 
 Any client that can run a command for `ruby` and `erb` files works the same way. Sorbet's quick fixes
-aren't offered in templates. A Ruby/RBI edit withdraws inferred controller ivar types for the session;
-save Ruby, refresh the snapshot, and restart the server to recover them.
+aren't offered in templates. A Ruby/RBI edit withdraws inferred controller ivar types until the server
+next refreshes the snapshot.
 
 ## Configuration
 
@@ -183,8 +186,8 @@ python3 script/mutate.py      # breaks one rule at a time; every row must make a
 - Render targets that aren't literal (`render @post`, `render partial: name`) can't be followed. A partial only
   they reach is checked as its directory's controller, with its object locals untyped; pin its controller in
   `contexts`. A partial that also has a literal caller gets only the locals literal callers pass.
-- In the editor, who renders a template comes from the files on disk when the server started; a render
-  call added since is picked up on restart.
+- In the editor, who renders a template comes from the files on disk when the server started or last
+  refreshed the snapshot; a render call added since in a template or a non-controller file is picked up then.
 - Inline component templates are checked by `check`, not as you type in the editor. Only `erb_template` is
   read, and only a string literal or a heredoc that doesn't interpolate or use escapes: those leave the
   template's bytes as written in the file, so every error maps back to it.

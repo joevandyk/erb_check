@@ -3,6 +3,7 @@
 require "json"
 require "monitor"
 require "open3"
+require "rbconfig"
 require "set"
 require "uri"
 
@@ -14,11 +15,15 @@ module ErbCheck
   #
   # Editors count columns in UTF-16 units and Sorbet counts bytes (`script/lsp_probe.rb`), so positions convert
   # on the template side; generated positions stay in bytes, Sorbet's unit.
+  #
+  # Saving a file the snapshot reads (a controller, helper, component or the routes) re-runs `erb_check snapshot`
+  # in a child process, since it boots Rails, and re-checks the templates against the new snapshot when it's done.
   class LSP
     POSITION_REQUESTS = %w[textDocument/hover textDocument/definition textDocument/typeDefinition textDocument/implementation
                            textDocument/references textDocument/documentHighlight textDocument/completion
                            textDocument/signatureHelp].freeze
     DROP = Object.new.freeze
+    REFRESH_ON = %w[initialized textDocument/didSave workspace/didChangeWatchedFiles].freeze
 
     # Content-Length framed JSON-RPC over a pair of IOs.
     class Transport
@@ -82,8 +87,10 @@ module ErbCheck
 
     class ServerExited < StandardError; end
 
-    def initialize(config, input: $stdin, output: $stdout, log: $stderr)
+    def initialize(config, input: $stdin, output: $stdout, log: $stderr,
+                   snapshot_command: [RbConfig.ruby, File.expand_path("../../exe/erb_check", __dir__), "snapshot"])
       @config = config
+      @snapshot_command = snapshot_command
       @client = Transport.new(input, output)
       @log = log
       @lock = Monitor.new
@@ -103,11 +110,8 @@ module ErbCheck
       end
 
       @compiler = Compiler.new(@config).compile
-      # A component's .rb file is Sorbet's to check, so its inline template isn't checked as you type. Its programs
-      # leave the directory Sorbet reads, or Sorbet would report their errors against generated files.
-      inline, compiled = @compiler.programs_by_template.partition { |path, _| @compiler.inline?(path) }
-      inline.each { |_, programs| programs.each { |p| FileUtils.rm_f(@config.path(p.unit.generated)) } }
-      @templates = compiled.to_h.keys.to_set
+      compiled = checked_programs(@compiler)
+      @templates = compiled.keys.to_set
       compiled.each do |path, programs|
         @texts[path] = Text.new(File.binread(@config.path(path)))
         @current[path] = programs.map { |p| p.unit.generated }
@@ -118,7 +122,7 @@ module ErbCheck
       @compiler.findings.clear
       @log.puts "erb_check lsp: #{@programs.size} programs from #{@templates.size} templates"
       if (changed = @compiler.changed_since_snapshot).any?
-        @log.puts "erb_check lsp: #{changed.first}#{' and others' if changed.size > 1} changed since the snapshot; run `erb_check snapshot` and restart."
+        @log.puts "erb_check lsp: #{changed.first}#{' and others' if changed.size > 1} changed since the snapshot; refreshing it."
       end
 
       config_args, dropped = @config.sorbet_config_seeing_output
@@ -166,6 +170,11 @@ module ErbCheck
     # -- editor to Sorbet
 
     def from_client(message)
+      @initialize_id = message["id"] if message["method"] == "initialize"
+      refresh_snapshot if REFRESH_ON.include?(message["method"])
+      # Sorbet doesn't ask for saves; the proxy does, for the snapshot.
+      return if message["method"] == "textDocument/didSave"
+
       uri = message.dig("params", "textDocument", "uri")
       path = uri && template_path(uri)
       if ruby_changed?(message, uri) && @compiler.forget_ivar_types
@@ -194,6 +203,60 @@ module ErbCheck
       file = relative(uri)
       file.nil? || !File.file?(@config.path(file)) ||
         File.binread(@config.path(file)) != message.dig("params", "textDocument", "text").to_s.b
+    end
+
+    # Re-runs the snapshot in the background when a file it reads differs from the one it was taken from. Saves
+    # while it runs wait for it: when it finishes, the check runs again against the new snapshot.
+    def refresh_snapshot
+      return if @refreshing || @compiler.changed_since_snapshot.empty?
+
+      @refreshing = true
+      Thread.new do
+        compiler = fresh_compiler
+        @lock.synchronize do
+          @refreshing = false
+          reload(compiler)
+          refresh_snapshot
+        end
+      rescue StandardError => e
+        @lock.synchronize { @refreshing = false }
+        @log.puts "erb_check lsp: #{e.message}"
+        @client.write("method" => "window/showMessage",
+                      "params" => { "type" => 1, "message" => "erb_check couldn't refresh its snapshot, so templates are " \
+                                                              "still checked against the old one: #{e.message.lines.first&.strip}" })
+      end
+    end
+
+    def fresh_compiler
+      output, status = Open3.capture2e(*@snapshot_command, chdir: @config.app_root)
+      raise "`erb_check snapshot` failed: #{output}" unless status.success?
+
+      @log.puts "erb_check lsp: refreshed the snapshot"
+      Compiler.new(@config).compile
+    end
+
+    # Puts a new compiler's view contexts and programs in front of Sorbet. Sorbet runs without a file watcher,
+    # so the RBI files the compiler rewrote go to it as open documents too.
+    def reload(compiler)
+      @compiler = compiler
+      @compiler.findings.clear
+      @templates = checked_programs(@compiler).keys.to_set
+      @templates.each { |path| @texts[path] ||= Text.new(File.binread(@config.path(path))) }
+      %w[contexts.rbi slots.rbi].each { |rbi| send_document(File.join(@config.output, rbi), File.binread(@config.output_path(rbi))) }
+      @compiler.local_type_programs.each do |program|
+        @programs[program.unit.generated] = program
+        send_document(program.unit.generated, program.source)
+      end
+      @texts.each { |path, text| sync(path, text.source) if @templates.include?(path) }
+    end
+
+    # The programs of each template checked as you type. A component's .rb file is Sorbet's to check, so its inline
+    # template isn't; its programs leave the directory Sorbet reads, or Sorbet would report their errors against
+    # generated files.
+    def checked_programs(compiler)
+      inline, compiled = compiler.programs_by_template.partition { |path, _| compiler.inline?(path) }
+      inline.each { |_, programs| programs.each { |p| FileUtils.rm_f(@config.path(p.unit.generated)) } }
+      compiled.to_h
     end
 
     # Recompiles a template from `text` and puts its programs in front of Sorbet. A program that no longer exists
@@ -276,11 +339,19 @@ module ErbCheck
       if message["method"] == "textDocument/publishDiagnostics" && (program = program_for(message.dig("params", "uri")))
         found(program, message.dig("params", "diagnostics"))
       elsif message.key?("result") && !message.key?("method")
+        advertise_saves(message["result"]) if message["id"] == @initialize_id
         result = map_value(message["result"], @pending.delete(message["id"]))
         @client.write(message.merge("result" => result.equal?(DROP) ? nil : result))
       else
         @client.write(message)
       end
+    end
+
+    # Sorbet's `textDocumentSync` is a bare sync kind, which doesn't promise didSave to every client.
+    def advertise_saves(result)
+      capabilities = result&.dig("capabilities") or return
+      sync = capabilities["textDocumentSync"]
+      capabilities["textDocumentSync"] = (sync.is_a?(Hash) ? sync : { "openClose" => true, "change" => sync }).merge("save" => true)
     end
 
     def found(program, diagnostics)

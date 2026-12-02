@@ -63,6 +63,7 @@ module ErbCheck
       @local_type_programs = @templates.filter_map { |template| local_types(template) }
       @local_type_programs.each { |program| write(program) }
       File.write(@config.output_path("contexts.rbi"), @registry.rbi)
+      @findings.concat(ruby_value_findings)
       File.write(@config.output_path("slots.rbi"), slots_rbi)
       File.write(@config.output_path("units.json"), JSON.pretty_generate(@units.map(&:to_h)))
       File.write(@config.output_path("ivars.json"), JSON.pretty_generate(@ivar_coverage))
@@ -130,6 +131,8 @@ module ErbCheck
       types.each do |name, type|
         writer.synthetic("  sig { params(#{name}: ").contract(type).synthetic(").returns(T.untyped) }\n")
         writer.synthetic("  def self.check_#{name}(#{name}) = #{name}\n")
+        writer.synthetic("  sig { params(#{name}: T::Enumerable[").contract(type).synthetic("]).returns(T.untyped) }\n")
+        writer.synthetic("  def self.check_each_#{name}(#{name}) = #{name}\n")
       end
       writer.synthetic("end\n")
       Program.new(unit: Unit.new(template: template.path, context: nil, controllers: [], locals: nil, generated:),
@@ -178,21 +181,49 @@ module ErbCheck
     def value_checks(template, source, controllers)
       by_value = Hash.new { |h, k| h[k] = Set.new }
       controllers.each do |controller|
-        @graph.arguments(template, source, controller).each do |callee, name, node, line|
-          by_value[[node.location.start_offset, node.location.length, name, line]] << callee
+        @graph.arguments(template, source, controller).each do |callee, name, node, line, kind|
+          by_value[[node.location.start_offset, node.location.length, name, line, kind]] << callee
         end
       end
-      by_value.filter_map do |(offset, length, name, line), callees|
+      by_value.filter_map do |(offset, length, name, line, kind), callees|
         next unless callees.size == 1
 
         callee = callees.first
+        # A collection's type isn't its items' type, which is what a suggested locals_sig needs.
         if @reveal.include?(callee)
+          next if kind == :each
+
           @reveals[[template.path, offset]] = [callee, name, "#{template.path}:#{line}"]
           next [offset, length, "T.reveal_type("]
         end
         next unless typed_locals(callee).include?(name)
 
-        [offset, length, "#{local_types_class(callee)}.check_#{name}("]
+        [offset, length, check_call(callee, name, kind)]
+      end
+    end
+
+    # The start of the call that checks a value passed to `callee`'s local `name`.
+    def check_call(callee, name, kind)
+      "#{local_types_class(callee)}.check_#{'each_' if kind == :each}#{name}("
+    end
+
+    # ERB1004 for each value the app's controllers and helpers pass to a local that a template's locals_sig doesn't
+    # accept. Sorbet judges each value where it's written, in a copy of its file.
+    def ruby_value_findings
+      sites = Hash.new { |h, k| h[k] = [] }
+      @graph.ruby_arguments.each do |callee, name, node, where, kind|
+        next unless typed_locals(callee).include?(name)
+
+        path = where.delete_prefix("#{@config.app_root}/")[/\A(.*):\d+\z/, 1]
+        sites[path] << [[path, node.location.start_line, callee], node, check_call(callee, name, kind)]
+      end
+      return [] if sites.empty?
+
+      files = [File.join(@config.output, "contexts.rbi"), *@local_type_programs.map { |p| p.unit.generated }]
+      TypeProbe.new(@config, "caller_checks").errors(sites, files).flat_map do |(path, line, callee), messages|
+        messages.map do |message|
+          Finding.new(path:, line:, column: 0, code: "ERB1004", message: "#{message}, which #{callee}'s locals_sig declares")
+        end
       end
     end
 

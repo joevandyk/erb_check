@@ -66,8 +66,8 @@ module ErbCheck
         found.each { |d| sites[[callee, name]] << [caller, TypeProbe.type_expression(d.message[/\ARevealed type: `(.+)`\z/, 1].to_s)] }
       end
       ruby = Hash.new { |h, k| h[k] = [] }
-      @compiler.graph.ruby_arguments.each do |callee, name, node, where|
-        next unless targets.include?(callee)
+      @compiler.graph.ruby_arguments.each do |callee, name, node, where, kind|
+        next unless targets.include?(callee) && kind == :value
 
         path, = where.delete_prefix("#{@config.app_root}/").split(/:(?=\d+\z)/)
         ruby[path] << [[callee, name, relative(where)], node]

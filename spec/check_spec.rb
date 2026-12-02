@@ -139,6 +139,8 @@ RSpec.describe "erb_check check" do
       <%= render "shared/badge", widget: 1 %>
       <% [featured_widget].each do |w| %><%= render "widgets/card", widget: w %><% end %>
       <%= render partial: "widgets/card", collection: [1], as: :widget %>
+      <%= render partial: "widgets/card", collection: [featured_widget], as: :widget, locals: { compact: 1 } %>
+      <%= render partial: "widgets/card", object: featured_widget.count, as: :widget %>
     ERB
     with_app(app) do |root|
       diagnostics, _, _, output = check(root, app_snapshot)
@@ -147,8 +149,12 @@ RSpec.describe "erb_check check" do
 
       expect(gadgets.map { |d| "#{d.path}:#{d.line}:#{d.column + 1}" }).to contain_exactly(
         at(app, "app/views/gadgets/show.html.erb", 1, "featured_widget"), at(app, "app/views/gadgets/show.html.erb", 1, '"yes"'),
+        # A collection's items are checked against the local they become.
+        at(app, "app/views/gadgets/show.html.erb", 5, "[1]"),
+        # A good collection passes; the locals given beside it, and an object, are checked too.
+        at(app, "app/views/gadgets/show.html.erb", 6, "1 }"), at(app, "app/views/gadgets/show.html.erb", 7, "featured_widget"),
       ), output
-      expect(gadgets.map(&:message)).to all(match(/Expected `(Widget|T::Boolean)` but found `(Integer|String\("yes"\))` for argument `(widget|compact)`/))
+      expect(gadgets.map(&:message)).to all(match(/Expected `(Widget|T::Boolean|T::Enumerable\[Widget\])` but found `(Integer|Integer\(1\)|String\("yes"\)|\[Integer\(1\)\])` for argument `(widget|compact)`/))
       # The partial's own checks still run, once.
       expect(diagnostics.count { |d| d.path == "app/views/widgets/_card.html.erb" }).to eq(1)
     end

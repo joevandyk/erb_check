@@ -69,44 +69,36 @@ module ErbCheck
       self
     end
 
-    # Each literal local a template's render calls pass when `controller` renders it: [callee path, local name,
-    # value node, the call's line], read from `source` (the file, or an editor's unsaved text), offsets in its bytes. A call that
-    # resolves to more than one template is left out, and so is a collection's, whose locals come from its items.
+    # Each value a template's render calls pass to a local when `controller` renders it: [callee path, local name,
+    # value node, the call's line, kind], read from `source` (the file, or an editor's unsaved text), offsets in its
+    # bytes. `kind` is :each for a collection, whose items are the local, and :value otherwise. A call that resolves
+    # to more than one template is left out.
     def arguments(template, source, controller)
       dir = File.dirname(template.name)
       template_calls(template, source).flat_map do |call|
         resolved = resolve(call, controller, in_view: true, caller_dir: dir)
-        next [] unless resolved.is_a?(Resolution) && resolved.targets.size == 1 && hash_keys(resolved.values)&.any?
-        next [] if keyword_node(call, "collection") || keyword_node(call, "object")
+        next [] unless resolved.is_a?(Resolution) && resolved.targets.size == 1
 
-        resolved.values.elements.filter_map do |el|
-          next unless el.is_a?(Prism::AssocNode) && el.key.is_a?(Prism::SymbolNode) && !el.value.is_a?(Prism::ImplicitNode)
-
-          [resolved.targets.first.path, el.key.unescaped, el.value, call.location.start_line]
-        end
+        passed(call, resolved).map { |name, node, kind| [resolved.targets.first.path, name, node, call.location.start_line, kind] }
       end
     end
 
-    # Each literal local the app's Ruby passes in a render call: [callee path, local name, value node, caller], the
-    # caller as `usages` names it. A call that renders different templates for different controllers is left out,
-    # and so is a collection's.
+    # Each value the app's controllers and helpers pass to a local in a render call: [callee path, local name, value
+    # node, caller, kind], the caller as `usages` names it. A call that renders different templates for different
+    # controllers is left out.
     def ruby_arguments
       @ruby_files.flat_map do |file|
         found = []
-        ruby_calls(file) do |call, namespace, controller, where|
-          next if !controller || wrapper_for(call, namespace) || keyword_node(call, "collection") || keyword_node(call, "object")
+        ruby_calls(file) do |call, namespace, controllers, in_view, where|
+          next if controllers.nil? || controllers.empty? || wrapper_for(call, namespace)
 
-          resolved = concrete(controller).map { |name| resolve(call, name, in_view: false, caller_dir: nil) }
-          next unless resolved.all?(Resolution) && hash_keys(resolved.first&.values)&.any?
+          resolved = controllers.map { |name| resolve(call, name, in_view:, caller_dir: nil) }
+          next unless resolved.all?(Resolution)
 
           targets = resolved.flat_map(&:targets).uniq
           next unless targets.size == 1
 
-          resolved.first.values.elements.each do |el|
-            next unless el.is_a?(Prism::AssocNode) && el.key.is_a?(Prism::SymbolNode) && !el.value.is_a?(Prism::ImplicitNode)
-
-            found << [targets.first.path, el.key.unescaped, el.value, where]
-          end
+          passed(call, resolved.first).each { |name, node, kind| found << [targets.first.path, name, node, where, kind] }
         end
         found
       end
@@ -182,19 +174,20 @@ module ErbCheck
     end
 
     def ruby_renders(file)
-      ruby_calls(file) do |call, namespace, controller, where|
+      ruby_calls(file) do |call, namespace, controllers, in_view, where|
         if (wrapper = wrapper_for(call, namespace))
           wrapper_render(call, wrapper, where)
-        elsif controller
-          concrete(controller).each { |name| render_call(call, name, where, in_view: false, caller_dir: nil) }
+        elsif controllers
+          controllers.each { |name| render_call(call, name, where, in_view:, caller_dir: nil) }
         else
-          @unresolved << Unresolved.new(caller: where, reason: "render outside a controller")
+          @unresolved << Unresolved.new(caller: where, reason: "render outside a controller or helper")
         end
       end
     end
 
-    # Each render call in a Ruby file, with its namespace, the controller whose code it runs in (nil outside one)
-    # and where it is.
+    # Each render call in a Ruby file, with its namespace, the concrete controllers it runs for (nil outside a
+    # controller or helper), whether it renders as a view does (in a helper) and where it is. A helper's render runs
+    # for every controller whose views include that helper.
     def ruby_calls(file)
       source = File.read(file)
       # Only a file that names a render method can call one; most of app/ doesn't.
@@ -204,8 +197,24 @@ module ErbCheck
         controller = enclosing_controller(namespace)
         receiver_controller = call.receiver && constant_name(call.receiver)
         controller = receiver_controller if receiver_controller && @controllers[receiver_controller]
-        yield call, namespace, controller, "#{file}:#{call.location.start_line}"
+        where = "#{file}:#{call.location.start_line}"
+        if controller
+          yield call, namespace, concrete(controller), false, where
+        else
+          users = helper_users(namespace)
+          yield call, namespace, users.empty? ? nil : users, true, where
+        end
       end
+    end
+
+    # The live controllers whose views include the helper module a namespace names.
+    def helper_users(namespace)
+      return [] if namespace.empty?
+
+      @helper_users ||= Hash.new { |h, k| h[k] = [] }.tap do |users|
+        @controllers.each_value { |c| c["helper_modules"].each { |m| users[m] << c["name"] if @live.include?(c["name"]) } }
+      end
+      @helper_users.fetch(namespace.join("::"), [])
     end
 
     # Templates reached from templates, until nothing new arrives.
@@ -333,6 +342,29 @@ module ErbCheck
       locals = hash_keys(values)
       locals = collection_locals(call, name, locals) if partial
       Resolution.new(name:, targets: lookup(name, @controllers[controller], partial:, caller_dir:), locals:, values:)
+    end
+
+    # [local name, value node, kind] for each value a followable call passes: its literal locals, and the object or
+    # collection a partial render passes as its `as` local.
+    def passed(call, resolved)
+      found = []
+      if resolved.values && hash_keys(resolved.values)
+        resolved.values.elements.each do |el|
+          next if el.value.is_a?(Prism::ImplicitNode)
+
+          found << [el.key.unescaped, el.value, :value]
+        end
+      end
+      first = call.arguments.arguments.first
+      return found if first.is_a?(Prism::StringNode) || first.is_a?(Prism::SymbolNode)
+
+      as = keyword_node(call, "as") ? keyword(call, "as") : File.basename(resolved.name)
+      if as && (collection = keyword_node(call, "collection"))
+        found << [as, collection, :each]
+      elsif as && (object = keyword_node(call, "object"))
+        found << [as, object, :value]
+      end
+      found
     end
 
     def collection_locals(call, name, locals)

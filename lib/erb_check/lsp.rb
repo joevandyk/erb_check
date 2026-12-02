@@ -106,8 +106,13 @@ module ErbCheck
 
     def run
       unless File.exist?(@config.output_path("snapshot.json"))
-        @log.puts "erb_check lsp: no snapshot at #{@config.output}/snapshot.json; run `erb_check snapshot` first."
-        return 1
+        @log.puts "erb_check lsp: no snapshot at #{@config.output}/snapshot.json; taking one, which boots the app."
+        begin
+          @snapshot.run
+        rescue SnapshotRunner::Error => e
+          @log.puts "erb_check lsp: #{e.message}"
+          return 1
+        end
       end
 
       @compiler = Compiler.new(@config).compile

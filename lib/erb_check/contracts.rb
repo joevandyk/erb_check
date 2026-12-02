@@ -21,7 +21,7 @@ module ErbCheck
     # The form sorbet_erb and sorbet_view read too.
     SIG = /\Asig\s*\{\s*params\((.*)\)\.void\s*\}\z/m
     TYPED = /<%#\s+typed:\s+(ignore|false|true|strict)\s*-?%>/
-    IGNORE = /<%#\s+(?:erb_check|sorbet_view):\s+ignore\b(?:\s*--\s*(.*?))?\s*-?%>/m
+    IGNORE = /<%#\s+erb_check:\s+ignore\b(?:\s*--\s*(.*?))?\s*-?%>/m
 
     Span = Data.define(:offset, :text)
     Param = Data.define(:kind, :name, :default) # kind: :required, :optional, :rest

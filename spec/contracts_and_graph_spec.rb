@@ -44,7 +44,8 @@ RSpec.describe ErbCheck::Contracts do
 
   it "skips a template only with the ignore directive, keeping its reason" do
     expect(described_class.new("<%# erb_check: ignore -- third-party DSL %>\n").ignore_reason).to eq("third-party DSL")
-    expect(described_class.new("<%# sorbet_view: ignore %>\n").ignore_reason).to eq("")
+    expect(described_class.new("<%# erb_check: ignore %>\n").ignore_reason).to eq("")
+    expect(described_class.new("<%# sorbet_view: ignore %>\n").ignore_reason).to be_nil
     expect(described_class.new("<%# locals: () %>\n").ignore_reason).to be_nil
   end
 

@@ -5,6 +5,7 @@
 - `locals_sig` is read only as `sig { params(order: ::Order).void }`, the form sorbet_erb and sorbet_view use.
   0.1.0's `order: ::Order` form, or a `sig` without `.void`, is reported as ERB1003 at its line, and refused
   in `.erbcheck.yml` contracts.
+- `<%# sorbet_view: ignore %>` no longer skips a template; write `<%# erb_check: ignore -- why %>`.
 - A ViewComponent template written in its class with `erb_template` is checked in its component, with each
   error reported at its line and column in the `.rb` file, past the indentation a squiggly heredoc strips.
 - `snapshot` asks the ERB handler the app registered which engine it compiles with, so an app on Rails 7.1 to

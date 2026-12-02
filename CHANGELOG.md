@@ -10,6 +10,10 @@
   controller's ivars untyped without a word.
 - `check` prints errors sorted by file, line and column, the same on every run, and an error found in only
   some of a template's contexts names the controllers where it doesn't occur.
+- More controller ivars get types: library calls (`params`, `current_user`, Devise and paper_trail callbacks)
+  keep facts, a block, `case`, `rescue` or `||=` forgets only the ivars it can write, `respond_to` format
+  blocks are followed, and guards like `return redirect_to(orders_path) unless @order`, `@order.present?`
+  and `!@order.nil?` narrow nil away.
 
 ## 0.2.0 (2026-12-02)
 

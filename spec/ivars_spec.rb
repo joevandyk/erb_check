@@ -201,7 +201,7 @@ RSpec.describe "controller ivars" do
       expect(diagnostics.map { |d| [d.line, d.message] }).to eq([
         [1, "Method `total` does not exist on `NilClass` component of `T.nilable(Order)`"],
       ]), output
-      expect(inferred(compiler, "ivar_orders/show")).to eq([{ "@maybe" => "T.any(::NilClass, ::Order)" }])
+      expect(inferred(compiler, "ivar_orders/show")).to eq([{ "@maybe" => "T.nilable(::Order)" }])
     end
   end
 
@@ -266,10 +266,10 @@ RSpec.describe "controller ivars" do
     end
   end
 
-  it "forgets facts after an unknown writer and when a template writes the same ivar" do
+  it "forgets facts after a dynamic writer and when a template writes the same ivar" do
     controllers = { "IvarOrdersController" => <<~RUBY }
       class IvarOrdersController < ActionController::Base
-        def show; @order = Order.new; mystery; end
+        def show; @order = Order.new; send(:mystery); end
         def edited; @order = Order.new; end
       end
     RUBY
@@ -279,6 +279,123 @@ RSpec.describe "controller ivars" do
       expect(diagnostics).to be_empty, output
       expect(inferred(compiler, "ivar_orders/show")).to eq([{}])
       expect(inferred(compiler, "ivar_orders/edited")).to eq([{}])
+    end
+  end
+
+  it "keeps facts across library calls and across blocks that can't write them" do
+    controllers = { "IvarOrdersController" => <<~RUBY }
+      class IvarOrdersController < ActionController::Base
+        before_action :verify_authenticity_token
+        def show
+          @order = Order.new
+          @other = Other.new
+          mystery
+          params[:id]
+          [1].each { |n| @count = n }
+          @memo ||= 1
+          case params[:mode] when "a" then @mode = 1 end
+          begin
+            @parsed = Integer(params[:n])
+          rescue ArgumentError
+            @parsed = 0
+          end
+          [1].each { replace_other }
+          T.bind(self, IvarOrdersController)
+        end
+        private
+        def replace_other; @other = Order.new; end
+      end
+    RUBY
+    flow_app(controllers, "ivar_orders/show" => "<%= @order.totl %>\n<%= @other.total %>") do |root, data|
+      diagnostics, _, compiler, output = check(root, data)
+      expect(diagnostics.select(&:template?).map(&:line)).to eq([1]), output
+      expect(inferred(compiler, "ivar_orders/show")).to eq([{ "@order" => "::Order" }])
+    end
+  end
+
+  it "forgets facts across calls that can write any ivar" do
+    writers = {
+      "sent" => "send(:mystery)", "set" => "instance_variable_set(:@order, 1)",
+      "removed" => "remove_instance_variable(:@order)", "tapped" => "tap { |c| c.mystery }",
+      "tried" => "try(:mystery)", "handed" => "[1].each { Array(self) }",
+      "closure" => "handler = -> { 1 }; [1].each { handler.call }", "aliased" => "me = self; [1].each { me.write }",
+      "aliased_send" => "me = self; [1].each { me.send(:write) }",
+      "passed" => "[1].each(&handler)",
+    }
+    actions = writers.map { |name, code| "def #{name}; @order = Order.new; handler = nil; #{code}; end" }
+    controllers = {
+      "IvarParentController" => <<~RUBY,
+        class IvarParentController < ActionController::Base
+          def show; @order = Other.new; end
+        end
+      RUBY
+      "IvarChildController" => <<~RUBY,
+        class IvarChildController < IvarParentController
+          #{actions.join("\n  ")}
+          def show; @order = Order.new; [1].each { super }; end
+          private
+          def write; @order = Other.new; end
+        end
+      RUBY
+    }
+    names = writers.keys + ["show"]
+    views = names.to_h { |name| ["ivar_child/#{name}", "<%= @order.totl %>"] }
+    flow_app(controllers, views.merge("ivar_parent/show" => "")) do |root, data|
+      diagnostics, _, compiler, output = check(root, data)
+      expect(diagnostics.select(&:template?)).to be_empty, output
+      expect(names.to_h { |name| [name, inferred(compiler, "ivar_child/#{name}")] }).to eq(names.to_h { |name| [name, [{}]] })
+    end
+  end
+
+  it "treats a library action and a call an app method_missing answers as writers" do
+    library = Class.new(ActionController::Base) { def create; @order = Other.new; end }
+    stub_const("IvarLibraryController", library)
+    controllers = {
+      "IvarActionsController" => <<~RUBY,
+        class IvarActionsController < IvarLibraryController
+          def show; @order = Order.new; create; end
+        end
+      RUBY
+      "IvarMissingController" => <<~RUBY,
+        class IvarMissingController < ActionController::Base
+          def show; @order = Order.new; mystery; end
+          private
+          def method_missing(name, *args); @order = Other.new; end
+        end
+      RUBY
+    }
+    flow_app(controllers, "ivar_actions/show" => "<%= @order.totl %>", "ivar_missing/show" => "<%= @order.totl %>") do |root, data|
+      diagnostics, _, compiler, output = check(root, data)
+      expect(diagnostics.select(&:template?)).to be_empty, output
+      expect(inferred(compiler, "ivar_actions/show")).to eq([{}])
+      expect(inferred(compiler, "ivar_missing/show")).to eq([{}])
+    end
+  end
+
+  it "follows respond_to's format blocks" do
+    controllers = { "IvarOrdersController" => <<~RUBY }
+      class IvarOrdersController < ActionController::Base
+        def show
+          @order = Order.find_by(id: params[:id])
+          return not_found unless @order
+          respond_to do |format|
+            format.html { @mode = Order.new }
+            format.json { render json: {} }
+          end
+        end
+        private
+        def not_found
+          respond_to do |format|
+            format.html { render plain: "missing", status: :not_found }
+            format.any { head :not_found }
+          end
+        end
+      end
+    RUBY
+    flow_app(controllers, "ivar_orders/show" => "<%= @order.totl %>\n<%= @mode.total %>") do |root, data|
+      diagnostics, _, compiler, output = check(root, data)
+      expect(diagnostics.select(&:template?).map(&:line)).to eq([1]), output
+      expect(inferred(compiler, "ivar_orders/show")).to eq([{ "@order" => "::Order", "@mode" => "::Order" }])
     end
   end
 
@@ -314,13 +431,66 @@ RSpec.describe "controller ivars" do
     end
   end
 
+  it "narrows nil away where Ruby guarantees the guard held" do
+    guards = {
+      "truthy" => "return redirect_to('/') unless @order",
+      "present" => "redirect_to('/') and return unless @order.present?",
+      "not_nil" => "head(:not_found) unless !@order.nil?",
+      "blank" => "raise 'missing' if @order.blank?",
+      "either" => "return if @order.nil? || @other.nil?",
+      "safe" => "return unless @order&.total",
+      "assigned" => "@order = Order.new unless @order",
+      "or" => "@order || (redirect_to('/') and return)",
+    }
+    actions = guards.map do |name, guard|
+      "def #{name}; @order = Order.find_by(id: 1); @other = Other.new; #{guard}; render :shared; end"
+    end
+    controllers = { "IvarOrdersController" => "class IvarOrdersController < ActionController::Base\n#{actions.join("\n")}\nend\n" }
+    flow_app(controllers, "ivar_orders/shared" => "<%= @order.total %>\n<%= @other.total %>") do |root, data|
+      diagnostics, _, compiler, output = check(root, data)
+      expect(diagnostics.select(&:template?)).to be_empty, output
+      expect(inferred(compiler, "ivar_orders/shared")).to eq([{ "@order" => "::Order", "@other" => "::Other" }])
+    end
+  end
+
+  it "keeps nil where a guard doesn't prove it gone, and forgets types a guard it can't read may refine" do
+    kept = {
+      "nil_side" => "return unless @order.nil?", "falsey" => "return if @order", "not_present" => "return if @order.present?",
+      "reassigned" => "return unless @order && reload_order", "inside" => "@order = Order.find_by(id: 2) if @order",
+      "bare_return" => "return unless missing?",
+    }
+    forgotten = {
+      "unreadable" => "return if order_missing?", "aliased" => "order = @order; return unless order",
+      "cased" => "case @order when nil then return end",
+    }
+    actions = kept.merge(forgotten).map { |name, guard| "def #{name}; @order = Order.find_by(id: 1); #{guard}; end" }
+    controllers = { "IvarOrdersController" => <<~RUBY }
+      class IvarOrdersController < ActionController::Base
+        #{actions.join("\n  ")}
+        def library; @order = Order.find_by(id: 1); return mystery unless @order; end
+        private
+        def reload_order; @order = Order.find_by(id: 3); end
+        def order_missing?; @order.nil?; end
+        def missing?; Random.rand(2).zero?; end
+      end
+    RUBY
+    names = kept.keys + forgotten.keys + ["library"]
+    views = names.to_h { |name| ["ivar_orders/#{name}", forgotten.key?(name) ? "<%= @order.totl %>" : "<%= @order&.total %>"] }
+    flow_app(controllers, views) do |root, data|
+      diagnostics, _, compiler, output = check(root, data)
+      expect(diagnostics.select(&:template?)).to be_empty, output
+      found = names.to_h { |name| [name, inferred(compiler, "ivar_orders/#{name}")] }
+      expected = kept.keys.to_h { |name| [name, [{ "@order" => "T.nilable(::Order)" }]] }
+      expected.merge!(forgotten.keys.to_h { |name| [name, [{}]] })
+      # `mystery` may not render, so returning it can still render the action's template with nil.
+      expected["library"] = [{ "@order" => "T.nilable(::Order)" }]
+      expect(found).to eq(expected)
+    end
+  end
+
   it "does not invent nil errors after guards it cannot refine, or types on unknown render paths" do
     controllers = { "IvarOrdersController" => <<~RUBY }
       class IvarOrdersController < ActionController::Base
-        def guarded
-          @order = Order.find_by(id: params[:id])
-          return redirect_to("/") unless @order
-        end
         def first; @order = Order.new; render :shared; end
         def second; render :shared; end
         def unsupported
@@ -338,12 +508,12 @@ RSpec.describe "controller ivars" do
         end
       end
     RUBY
-    views = %w[guarded shared unsupported].to_h { |v| ["ivar_orders/#{v}", "<%= @order.totl %>"] }
+    views = %w[shared unsupported].to_h { |v| ["ivar_orders/#{v}", "<%= @order.totl %>"] }
     views["ivar_orders/literal"] = "<%= @order.total %>"
     flow_app(controllers, views) do |root, data|
       diagnostics, _, compiler, output = check(root, data)
       expect(diagnostics.select(&:template?)).to be_empty, output
-      %w[guarded shared unsupported].each { |v| expect(inferred(compiler, "ivar_orders/#{v}")).to eq([{}]) }
+      %w[shared unsupported].each { |v| expect(inferred(compiler, "ivar_orders/#{v}")).to eq([{}]) }
     end
   end
 

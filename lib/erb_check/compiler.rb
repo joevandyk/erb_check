@@ -344,11 +344,15 @@ module ErbCheck
         writer.synthetic("  end\n")
       end
       span = contracts.strict_locals
-      if (sig = contracts.locals_sig) && span
+      if contracts.locals_sig && span
+        # Sorbet wants a sig's parameters in the method's order, so each local is written where it's declared.
         names = contracts.params.map(&:name)
-        writer.synthetic("  extend T::Sig\n  sig { params(local_assigns: T::Hash[Symbol, T.untyped], output_buffer: T.untyped, ")
-        writer.contract(sig)
-        (names - contracts.typed_names).each { |name| writer.synthetic(", #{name}: T.untyped") }
+        types = contracts.typed_params
+        writer.synthetic("  extend T::Sig\n  sig { params(local_assigns: T::Hash[Symbol, T.untyped], output_buffer: T.untyped")
+        (names | types.keys).each do |name|
+          writer.synthetic(", #{name}: ")
+          types[name] ? writer.contract(types[name]) : writer.synthetic("T.untyped")
+        end
         writer.synthetic(", __erbcheck_block: T.untyped).returns(T.untyped) }\n")
       end
       writer.synthetic("  def __erbcheck_render(local_assigns, output_buffer")

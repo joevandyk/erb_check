@@ -80,6 +80,7 @@ ROWS = [
   ("callers' values not revealed", G+"compiler.rb", '          next [offset, length, "T.reveal_type("]', "          next", 1),
   ("Ruby callers ignored", G+"suggest_sigs.rb", "@compiler.graph.ruby_arguments.each", "[].each", 1),
   ("trim style ignored", G+"suggest_sigs.rb", 'trim = source[close - 1] == "-" ? "-" : ""', 'trim = ""', 1),
+  ("typed locals first in the sig", G+"compiler.rb", "(names | types.keys).each do |name|", "(types.keys | names).each do |name|", 1),
 ]
 only = sys.argv[1:]
 missed = []

@@ -226,6 +226,21 @@ RSpec.describe "erb_check check" do
     end
   end
 
+  it "checks a locals_sig that types only some locals, in the locals' order" do
+    app = files.merge("app/views/widgets/_tag.html.erb" => <<~ERB, "app/views/widgets/show.html.erb" => "<%= render 'widgets/tag', widget: 1 %>\n")
+      <%# locals: (widget:, compact: false, size: nil) -%>
+      <%# locals_sig: sig { params(compact: T::Boolean).void } %>
+      <%= widget.anything %><%= compact.nope %>
+    ERB
+    with_app(app) do |root|
+      diagnostics, = check(root, app_snapshot)
+      # widget stays untyped; compact gets its type.
+      tag = diagnostics.select { |d| d.path.include?("_tag") }
+      expect(tag.map { |d| "#{d.line}:#{d.column + 1}" }.uniq).to eq(["3:35"]), tag.join("\n")
+      expect(tag.map(&:message)).to all(match(/Method `nope` does not exist on `(True|False)Class` component of `T::Boolean`/))
+    end
+  end
+
   it "reports a locals_sig written other than as `sig { params(...).void }` at its line" do
     app = files.merge("app/views/widgets/_old.html.erb" => <<~ERB)
       <%# locals: (widget:) -%>

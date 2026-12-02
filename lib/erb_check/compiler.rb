@@ -73,12 +73,7 @@ module ErbCheck
       self
     end
 
-    # The snapshot's source files that have changed, appeared or gone since it was taken.
-    def changed_since_snapshot
-      recorded = @snapshot["sources"] or return []
-      current = @config.snapshot_sources
-      (recorded.keys | current.keys).reject { |file| recorded[file] == current[file] }.sort
-    end
+    def changed_since_snapshot = SnapshotRunner.changed(@config, @snapshot)
 
     def template(path)
       @templates.find { |t| t.path == path }

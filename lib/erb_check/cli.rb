@@ -27,11 +27,12 @@ module ErbCheck
       T.reveal_type(:#{CANARY})
     RUBY
 
-    def initialize(argv, out: $stdout)
+    def initialize(argv, out: $stdout, snapshot_command: SnapshotRunner::COMMAND)
       @argv = argv.dup
       @out = out
       app = @argv.index("--app") ? @argv.slice!(@argv.index("--app"), 2).last : Dir.pwd
       @config = Config.load(File.expand_path(app))
+      @snapshot_command = snapshot_command
     end
 
     def run
@@ -74,10 +75,7 @@ module ErbCheck
     end
 
     def compile
-      unless File.exist?(@config.output_path("snapshot.json"))
-        @out.puts "No snapshot at #{@config.output}/snapshot.json; run `erb_check snapshot` first."
-        return false
-      end
+      return false unless current_snapshot
 
       started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       @compiler = Compiler.new(@config).compile
@@ -85,11 +83,21 @@ module ErbCheck
       @out.puts "Compiled #{count(@compiler.units.map(&:template).uniq.size, 'template')} into " \
                 "#{count(@compiler.units.size, 'program')} in #{count(@compiler.registry.contexts.size, 'view context')} " \
                 "(#{elapsed.round(1)}s)"
-      if (changed = @compiler.changed_since_snapshot).any?
-        more = changed.size > 1 ? " and #{changed.size - 1} more" : ""
-        @out.puts "#{changed.first}#{more} changed since the snapshot; run `erb_check snapshot` to refresh it."
-      end
       @compiler
+    end
+
+    # Takes the snapshot first when it's missing or stale, so the templates are checked against the app as it
+    # is now. A current one costs no Rails boot.
+    def current_snapshot
+      runner = SnapshotRunner.new(@config, command: @snapshot_command)
+      reason = runner.reason or return true
+
+      @out.puts "Taking a snapshot of the app: #{reason}."
+      runner.run
+      true
+    rescue SnapshotRunner::Error => e
+      @out.puts e.message
+      false
     end
 
     def diagnostics

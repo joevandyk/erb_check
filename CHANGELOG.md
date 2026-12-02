@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `check`, `baseline`, `compile` and `report` take the snapshot themselves when it's missing or stale, instead
+  of warning. Stale now also covers the files a controller's ivar flow came from, which used to leave that
+  controller's ivars untyped without a word.
 - `check` prints errors sorted by file, line and column, the same on every run, and an error found in only
   some of a template's contexts names the controllers where it doesn't occur.
 

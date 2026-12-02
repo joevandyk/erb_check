@@ -49,6 +49,10 @@ ROWS = [
   ("findings after Sorbet's errors", G+"cli.rb", "      Diagnostics.sort(parsed + findings)", "      parsed + findings", 1),
   ("clean contexts not named", G+"diagnostics.rb", "unaffected = contexts.empty? ? [] : @controllers[same.first.path].sort - contexts", "unaffected = []", 1),
   ("inline template in the editor", G+"lsp.rb", "compiler.programs_by_template.partition { |path, _| compiler.inline?(path) }", "compiler.programs_by_template.partition { |path, _| false }", 1),
+  ("stale snapshot kept", G+"snapshot_runner.rb", "changed since it was taken\" if changed.any?", "changed since it was taken\" if false", 1),
+  ("ivar flow sources not watched", G+"snapshot_runner.rb", '.filter_map { |c| c.dig("ivar_flow", "sources") }', ".filter_map { nil }", 1),
+  ("snapshot retaken every run", G+"cli.rb", "      reason = runner.reason or return true\n", "      reason = runner.reason || \"forced\"\n", 1),
+  ("failed snapshot ignored", G+"snapshot_runner.rb", '      raise Error, "`erb_check snapshot` failed: #{output}" unless status.success?\n', "", 1),
 ]
 only = sys.argv[1:]
 missed = []

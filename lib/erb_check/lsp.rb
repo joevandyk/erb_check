@@ -16,8 +16,9 @@ module ErbCheck
   # Editors count columns in UTF-16 units and Sorbet counts bytes (`script/lsp_probe.rb`), so positions convert
   # on the template side; generated positions stay in bytes, Sorbet's unit.
   #
-  # Saving a file the snapshot reads (a controller, helper, component or the routes) re-runs `erb_check snapshot`
-  # in a child process, since it boots Rails, and re-checks the templates against the new snapshot when it's done.
+  # Saving a file the snapshot reads (a controller, helper, component, the routes, or a file a controller's ivar
+  # flow came from) re-runs `erb_check snapshot` in a child process, since it boots Rails, and re-checks the
+  # templates against the new snapshot when it's done.
   class LSP
     POSITION_REQUESTS = %w[textDocument/hover textDocument/definition textDocument/typeDefinition textDocument/implementation
                            textDocument/references textDocument/documentHighlight textDocument/completion
@@ -88,9 +89,9 @@ module ErbCheck
     class ServerExited < StandardError; end
 
     def initialize(config, input: $stdin, output: $stdout, log: $stderr,
-                   snapshot_command: [RbConfig.ruby, File.expand_path("../../exe/erb_check", __dir__), "snapshot"])
+                   snapshot_command: SnapshotRunner::COMMAND)
       @config = config
-      @snapshot_command = snapshot_command
+      @snapshot = SnapshotRunner.new(config, command: snapshot_command)
       @client = Transport.new(input, output)
       @log = log
       @lock = Monitor.new
@@ -228,9 +229,7 @@ module ErbCheck
     end
 
     def fresh_compiler
-      output, status = Open3.capture2e(*@snapshot_command, chdir: @config.app_root)
-      raise "`erb_check snapshot` failed: #{output}" unless status.success?
-
+      @snapshot.run
       @log.puts "erb_check lsp: refreshed the snapshot"
       Compiler.new(@config).compile
     end

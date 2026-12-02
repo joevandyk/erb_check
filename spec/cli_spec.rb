@@ -140,21 +140,69 @@ RSpec.describe ErbCheck::CLI do
     expect(output).to include("No sorbet/config", "tapioca init")
   end
 
-  it "warns once when controllers, helpers or components changed after the snapshot" do
-    data = snapshot(controllers: [{ name: "WidgetsController", path: "widgets", actions: %w[show] }])
-    data["sources"] = { "app/controllers/widgets_controller.rb" => "old digest", "app/helpers/gone_helper.rb" => "x" }
-    _, output = run_cli(["compile"], sorbet: stand_in(exit: 1), snapshot_data: data)
-    expect(output.lines.grep(/snapshot/)).to eq(
-      ["app/controllers/widgets_controller.rb and 1 more changed since the snapshot; run `erb_check snapshot` to refresh it.\n"],
-    )
+  describe "a missing or stale snapshot" do
+    controller = "app/controllers/widgets_controller.rb"
+    concern = "app/models/concerns/loads_widget.rb"
+    # Stands in for `erb_check snapshot`: counts its runs and installs next_snapshot.json, failing when there is none.
+    stand_in_snapshot = [RbConfig.ruby, "-e", "File.write('runs.log', 'run', mode: 'a'); " \
+                                              "File.write('sorbet/erb_check/snapshot.json', File.read('next_snapshot.json'))"]
 
-    run_cli(["compile"], sorbet: stand_in(exit: 1)) do |root|
-      data["sources"] = ErbCheck::Config.load(root).snapshot_sources
-      expect(data["sources"].keys).to eq(["app/controllers/widgets_controller.rb"])
-      File.write(File.join(root, "sorbet/erb_check/snapshot.json"), JSON.generate(data))
+    # The snapshot `erb_check snapshot` would take of the app as it is now; `helpers` become WidgetsController's.
+    def next_snapshot(root, helpers: [])
+      data = snapshot(controllers: [{ name: "WidgetsController", path: "widgets", actions: %w[show], helper_methods: helpers }])
+      file = "app/models/concerns/loads_widget.rb"
+      data["controllers"][0]["ivar_flow"] = { "methods" => {}, "callbacks" => [],
+                                              "sources" => { file => Digest::SHA256.file(File.join(root, file)).hexdigest } }
+      File.write(File.join(root, "next_snapshot.json"), JSON.generate(data.merge("sources" => ErbCheck::Config.load(root).snapshot_sources)))
+    end
+
+    def run_in(root, command, args)
       out = StringIO.new
-      described_class.new(["compile", "--app", root], out:).run
-      expect(out.string).not_to include("snapshot")
+      status = described_class.new([*args, "--app", root], out:, snapshot_command: command).run
+      [status, out.string, File.exist?(File.join(root, "runs.log")) ? File.read(File.join(root, "runs.log")).scan("run").size : 0]
+    end
+
+    it "takes one when there is none, retakes it when a file it read changed, and leaves a current one alone" do
+      run_cli([], sorbet: stand_in(exit: 1), files: { concern => "module LoadsWidget; end\n" }) do |root|
+        FileUtils.rm(File.join(root, "sorbet/erb_check/snapshot.json"))
+        next_snapshot(root)
+        status, output, runs = run_in(root, stand_in_snapshot, ["check"])
+        expect([status, runs]).to eq([0, 1]), output
+        expect(output).to include("Taking a snapshot of the app: there is no sorbet/erb_check/snapshot.json.\n")
+
+        # Current: no Rails boot, nothing said about it.
+        %w[check compile report baseline].each do |command|
+          status, output, runs = run_in(root, stand_in_snapshot, [command])
+          expect([status, runs]).to eq([0, 1]), output
+          expect(output).not_to include("snapshot")
+        end
+
+        # A controller changed: the new snapshot's helper reaches the view context.
+        File.write(File.join(root, controller), File.read(File.join(root, controller)).sub("def show; end", "def show; end\n  def x; end"))
+        next_snapshot(root, helpers: [%w[greeting String]])
+        status, output, runs = run_in(root, stand_in_snapshot, ["compile"])
+        expect([status, runs]).to eq([0, 2]), output
+        expect(output).to include("Taking a snapshot of the app: #{controller} changed since it was taken.\n")
+        expect(File.read(File.join(root, "sorbet/erb_check/contexts.rbi"))).to include("greeting")
+
+        # A file a controller's ivar flow came from changed, outside the files the snapshot itself reads.
+        File.write(File.join(root, concern), "module LoadsWidget; def self.x; end; end\n")
+        expect(ErbCheck::Config.load(root).snapshot_sources.keys).not_to include(concern)
+        next_snapshot(root)
+        status, output, runs = run_in(root, stand_in_snapshot, ["report"])
+        expect([status, runs]).to eq([0, 3]), output
+        expect(output).to include("Taking a snapshot of the app: #{concern} changed since it was taken.\n")
+      end
+    end
+
+    it "fails with the snapshot's output when it can't take one" do
+      run_cli([], sorbet: stand_in(exit: 1)) do |root|
+        FileUtils.rm(File.join(root, "sorbet/erb_check/snapshot.json"))
+        status, output, runs = run_in(root, stand_in_snapshot, ["check"])
+        expect([status, runs]).to eq([1, 1])
+        expect(output).to include("`erb_check snapshot` failed: ", "next_snapshot.json")
+        expect(output).not_to include("template errors")
+      end
     end
   end
 

@@ -44,6 +44,10 @@ ROWS = [
   ("inline indentation ignored", G+"inline_template.rb", "file: content.start_offset + written.bytesize - text.bytesize", "file: content.start_offset", 1),
   ("inline lines not split", G+"inline_template.rb", "length: to - from)", "length: segment.length)", 1),
   ("inline errors not baselined", G+"diagnostics.rb", "contexts: unit ? unit[\"controllers\"] : [], template: true)", "contexts: unit ? unit[\"controllers\"] : [], template: false)", 1),
+  ("diagnostics in Sorbet's order", G+"diagnostics.rb", "      self.class.sort(merged)\n", "      merged\n", 1),
+  ("contexts in Sorbet's order", G+"diagnostics.rb", "same.flat_map(&:contexts).uniq.sort", "same.flat_map(&:contexts).uniq", 1),
+  ("findings after Sorbet's errors", G+"cli.rb", "      Diagnostics.sort(parsed + findings)", "      parsed + findings", 1),
+  ("clean contexts not named", G+"diagnostics.rb", "unaffected = contexts.empty? ? [] : @controllers[same.first.path].sort - contexts", "unaffected = []", 1),
   ("inline template in the editor", G+"lsp.rb", "@compiler.programs_by_template.partition { |path, _| @compiler.inline?(path) }", "@compiler.programs_by_template.partition { |path, _| false }", 1),
 ]
 only = sys.argv[1:]

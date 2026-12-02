@@ -5,19 +5,31 @@ require "json"
 module ErbCheck
   # Sorbet's output with every location in a generated program moved to its template. An error whose range
   # touches no copied template code is erb_check's own fault and is reported as a compiler failure. The same
-  # error found in several contexts of one template is reported once, naming the contexts.
+  # error found in several contexts of one template is reported once, naming the contexts, and an error found in
+  # only some of them also names the ones where it doesn't occur.
   class Diagnostics
     # `template` is whether the error is in a template, which a baseline can cover, rather than in Ruby. An
-    # inline component template's errors are in a .rb file.
-    Diagnostic = Data.define(:path, :line, :column, :code, :message, :detail, :contexts, :template) do
+    # inline component template's errors are in a .rb file. `unaffected` are the controllers the template is also
+    # checked as without this error.
+    Diagnostic = Data.define(:path, :line, :column, :code, :message, :detail, :contexts, :template, :unaffected) do
+      def initialize(unaffected: [], **) = super
+
       def template? = template
 
       def to_s
         location = column ? "#{path}:#{line}:#{column + 1}" : "#{path}:#{line}"
         text = "#{location}: #{message} #{code.match?(/\A\d+\z/) ? "https://srb.help/#{code}" : "[#{code}]"}"
-        text += "\n  (checked as #{contexts.first(3).join(', ')}#{' and others' if contexts.size > 3})" if contexts.size > 1
+        if unaffected.any?
+          text += "\n  (checked as #{names(contexts)}; no error as #{names(unaffected)})"
+        elsif contexts.size > 1
+          text += "\n  (checked as #{names(contexts)})"
+        end
         detail.empty? ? text : "#{text}\n#{detail}"
       end
+
+      private
+
+      def names(list) = "#{list.first(3).join(', ')}#{' and others' if list.size > 3}"
     end
 
     HEADER = %r{\A(?<path>[^\s:][^:]*):(?<line>\d+): (?<message>.*?)(?: https://srb\.help/(?<code>\d+))?\z}
@@ -32,8 +44,15 @@ module ErbCheck
       @config = config
       @maps = {}
       @units = {}
+      @controllers = Hash.new { |h, k| h[k] = [] }
       units_file = config.output_path("units.json")
       JSON.parse(File.read(units_file)).each { |u| @units[u["generated"]] = u } if File.exist?(units_file)
+      @units.each_value { |u| @controllers[u["template"]] |= u["controllers"] }
+    end
+
+    # Sorbet's threads print errors in any order; erb_check prints them in the same order every run.
+    def self.sort(list)
+      list.sort_by { |d| [d.path, d.line, d.column || 0, d.code, d.message] }
     end
 
     def parse(output)
@@ -110,9 +129,12 @@ module ErbCheck
     def without_dot(line) = line.sub(%r{\A(\s*)\./}, '\1')
 
     def merge(list)
-      list.group_by { |d| [d.path, d.line, d.column, d.code, d.message] }.map do |_, same|
-        same.first.with(contexts: same.flat_map(&:contexts).uniq)
+      merged = list.group_by { |d| [d.path, d.line, d.column, d.code, d.message] }.map do |_, same|
+        contexts = same.flat_map(&:contexts).uniq.sort
+        unaffected = contexts.empty? ? [] : @controllers[same.first.path].sort - contexts
+        same.first.with(contexts:, unaffected:)
       end
+      self.class.sort(merged)
     end
 
     def normalize(message) = self.class.normalize(message)

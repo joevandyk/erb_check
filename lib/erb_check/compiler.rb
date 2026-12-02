@@ -293,7 +293,7 @@ module ErbCheck
                                   "typed_reads" => reads.count { |name| ivars.key?(name) } } unless receiver
       wraps = receiver ? [] : value_checks(template, source, controllers)
       writer.engine_output(result, wraps:).synthetic("\n  end\nend\n")
-      Program.new(unit: Unit.new(template: template.path, context:, controllers: controllers.first(5), locals:, generated:),
+      Program.new(unit: Unit.new(template: template.path, context:, controllers:, locals:, generated:),
                   source: writer.source, map: writer.source_map(template_path: template.path, generated_path: generated,
                                                                 inline: @inline[template.path]))
     rescue CompileError => e

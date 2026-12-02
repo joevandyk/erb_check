@@ -97,6 +97,19 @@ RSpec.describe ErbCheck::CLI do
       end
     end
 
+    it "prints Sorbet's errors and erb_check's own findings in one order, by file and line" do
+      files = {
+        "app/views/widgets/show.html.erb" => "<%= render 'widgets/card' %>\n<p><%= 1.nope %></p>\n",
+        "app/views/widgets/_card.html.erb" => "<%# locals: (widget:) -%>\n<%= widget %>\n",
+      }
+      _, output = run_cli(["check"], sorbet: [sorbet_binary, "--silence-dev-message"], files:)
+      # erb_check's finding on line 1 comes before Sorbet's error on line 2, though Sorbet's are read first.
+      expect(output.lines.grep(/\Aapp\//).map { |l| l.split(": ").first }).to eq(
+        ["app/views/widgets/show.html.erb:1", "app/views/widgets/show.html.erb:2:10"],
+      ), output
+      expect(output).to include("without required locals widget [ERB1001]")
+    end
+
     it "fails, naming the cause, when sorbet/config suppresses the canary's error" do
       status, output = run_cli(["check"], sorbet: [sorbet_binary, "--silence-dev-message"],
                                           files: planted.merge("sorbet/config" => "--dir\n.\n--suppress-error-code=7014\n"))

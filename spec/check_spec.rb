@@ -118,7 +118,11 @@ RSpec.describe "erb_check check" do
         "#{at(app, 'app/views/shared/_badge.html.erb', 3, 'admin?')} Method `admin?` does not exist on `the template`",
       )
       # admin? is a helper only WidgetsController has, so the shared badge fails in GadgetsController's context.
-      expect(diagnostics.find { |d| d.path == "app/views/shared/_badge.html.erb" }.contexts).to eq(["GadgetsController"])
+      badge = diagnostics.find { |d| d.path == "app/views/shared/_badge.html.erb" }
+      expect(badge.contexts).to eq(["GadgetsController"])
+      expect(badge.to_s.lines[1]).to eq("  (checked as GadgetsController; no error as WidgetsController)\n")
+      # A template only one controller renders names no context.
+      expect(diagnostics.find { |d| d.path == "app/views/widgets/_card.html.erb" }.to_s).not_to include("checked as")
       expect(compiler.units.count { |u| u.template == "app/views/shared/_badge.html.erb" }).to eq(2)
       expect(findings).to eq(["app/views/widgets/show.html.erb:7: Renders app/views/widgets/_card.html.erb without required locals widget [ERB1001]"])
       # The correct twin of each mistake passes: nil-safe call, helper with its argument, typed locals, a
@@ -303,6 +307,26 @@ RSpec.describe "erb_check check" do
         expect(findings).to include("app/components/interpolated_component.rb:3: erb_check couldn't compile this template: " \
                                     "its heredoc interpolates or has escapes, so erb_check can't map it back to the file [ERB0001]")
       end
+    end
+  end
+
+  it "reports the same diagnostics in the same order whatever order Sorbet printed them" do
+    # The badge's new line fails in both its contexts, so Sorbet reports it once per program.
+    app = files.merge("app/views/shared/_badge.html.erb" => files["app/views/shared/_badge.html.erb"] + "<%= 1.nope %>\n")
+    with_app(app) do |root|
+      diagnostics, _, _, output = check(root, app_snapshot)
+      both = diagnostics.find { |d| d.message.include?("nope") }
+      expect(both.contexts).to eq(%w[GadgetsController WidgetsController])
+      expect(both.to_s.lines[1]).to eq("  (checked as GadgetsController, WidgetsController)\n")
+      summary, body = output.lines.partition { |l| l.start_with?("Errors: ") }
+      blocks = body.slice_before { |l| (m = ErbCheck::Diagnostics::HEADER.match(l.chomp)) && m[:code] }.to_a
+      expect(blocks.size).to be > 2, output
+
+      [blocks.reverse, blocks.rotate(2)].each do |shuffled|
+        reordered = ErbCheck::Diagnostics.new(ErbCheck::Config.new(root, {})).parse((shuffled.flatten + summary).join).diagnostics
+        expect(reordered.map(&:to_s)).to eq(diagnostics.map(&:to_s))
+      end
+      expect(diagnostics.map { |d| [d.path, d.line] }).to eq(diagnostics.map { |d| [d.path, d.line] }.sort)
     end
   end
 

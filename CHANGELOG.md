@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `check` prints errors sorted by file, line and column, the same on every run, and an error found in only
+  some of a template's contexts names the controllers where it doesn't occur.
+
 ## 0.2.0 (2026-12-02)
 
 - `locals_sig` is read only as `sig { params(order: ::Order).void }`, the form sorbet_erb and sorbet_view use.

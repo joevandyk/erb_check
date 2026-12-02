@@ -90,6 +90,7 @@ pre { margin: 0; overflow-x: auto; }
 .file { font-family: var(--mono); font-size: 12.5px; color: var(--code-dim); background: var(--code-bg); padding: 10px 16px 0; border-radius: 8px 8px 0 0; }
 pre.src, pre.out, pre.block { background: var(--code-bg); color: var(--code-ink); font: 13.5px/1.65 var(--mono); padding: 10px 0 14px; }
 pre.src { border-radius: 0; }
+.file.next { border-radius: 0; border-top: 1px solid #2e2a25; }
 pre.src code > span { display: block; padding: 0 16px 0 0; }
 pre.src code > span.hit { background: var(--ruby-soft); }
 pre.src i { display: inline-block; width: 3.2em; padding-right: 1.1em; text-align: right; color: var(--code-dim); font-style: normal; user-select: none; }
@@ -296,7 +297,9 @@ posts/show.html.erb:7:16: Method `time_ago_in_word` does not exist on `the templ
 <article class="card">
   <h3>The wrong type passed to a partial</h3>
   <p>The partial declares <code>post: ::Post</code> in its <code>locals_sig</code>, so the value at the call is checked against it.</p>
-  <div class="file">posts/index.html.erb</div>
+  <div class="file">posts/_post.html.erb</div>
+  <pre class="src"><code><span><i>1</i>&lt;%# locals: (post:, compact: false) -%&gt;</span><span><i>2</i>&lt;%# locals_sig: post: ::Post, compact: T::Boolean %&gt;</span></code></pre>
+  <div class="file next">posts/index.html.erb</div>
   <pre class="src"><code><span><i>2</i>&lt;% @posts.each do |post| %&gt;</span><span class="hit"><i>3</i>  &lt;%= render &quot;posts/post&quot;, post: <span class="err">post.title</span> %&gt;</span><span><i>4</i>&lt;% end %&gt;</span></code></pre>
   <pre class="out"><code>app/views/posts/index.html.erb:3:34: Expected `Post` but found `T.nilable(String)` for argument `post` <a href="https://srb.help/7002">https://srb.help/7002</a>
   Expected `Post` for argument `post` of the rendered template&#x27;s `locals_sig`:
@@ -307,7 +310,9 @@ posts/show.html.erb:7:16: Method `time_ago_in_word` does not exist on `the templ
 <article class="card">
   <h3>A missing required local</h3>
   <p>Strict locals are keyword arguments. A literal <code>render</code> that leaves one out is reported at the call, before Rails raises at runtime.</p>
-  <div class="file">posts/index.html.erb</div>
+  <div class="file">posts/_post.html.erb</div>
+  <pre class="src"><code><span><i>1</i>&lt;%# locals: (post:, compact: false) -%&gt;</span><span><i>2</i>&lt;%# locals_sig: post: ::Post, compact: T::Boolean %&gt;</span></code></pre>
+  <div class="file next">posts/index.html.erb</div>
   <pre class="src"><code><span><i>4</i>&lt;% end %&gt;</span><span class="hit"><i>5</i><span class="err-line">&lt;%= render &quot;posts/post&quot;, compact: true %&gt;</span></span></code></pre>
   <pre class="out"><code>app/views/posts/index.html.erb:5: Renders app/views/posts/_post.html.erb without required locals post [ERB1001]</code></pre>
 </article>

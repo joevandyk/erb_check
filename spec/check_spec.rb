@@ -327,6 +327,8 @@ RSpec.describe "erb_check check" do
         expect(reordered.map(&:to_s)).to eq(diagnostics.map(&:to_s))
       end
       expect(diagnostics.map { |d| [d.path, d.line] }).to eq(diagnostics.map { |d| [d.path, d.line] }.sort)
+      # Sorbet leaves the blank line off only its last error; a merged error must not depend on which came last.
+      expect(diagnostics.map(&:detail).grep(/\n\z/)).to eq([])
     end
   end
 

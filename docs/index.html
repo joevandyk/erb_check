@@ -1,0 +1,469 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>erb_check: typed Rails templates</title>
+<meta name="description" content="erb_check type-checks the Ruby in your Rails ERB templates with Sorbet, as each controller renders them, and reports errors at the template's own line and column.">
+<meta property="og:title" content="erb_check: typed Rails templates">
+<meta property="og:description" content="Sorbet for your ERB. Every template checked as the view its controllers render, errors at the template's line and column, in CI and in your editor.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
+<style>
+:root {
+  --paper: #f5f2ec;
+  --paper-2: #ece7de;
+  --ink: #1c1a17;
+  --ink-2: #57524a;
+  --rule: #d8d1c4;
+  --code-bg: #1d1b18;
+  --code-ink: #e9e4da;
+  --code-dim: #8d867a;
+  --ruby: #c0362c;
+  --ruby-soft: rgba(192, 54, 44, .14);
+  --ok: #3f7d4f;
+  --link: #9c2a21;
+  --serif: "Instrument Serif", Georgia, serif;
+  --sans: "IBM Plex Sans", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --wrap: 1080px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #15130f;
+    --paper-2: #1d1a16;
+    --ink: #ece7dd;
+    --ink-2: #a59e92;
+    --rule: #34302a;
+    --code-bg: #0d0c0a;
+    --code-ink: #e9e4da;
+    --code-dim: #7a7368;
+    --ruby: #ef6a5e;
+    --ruby-soft: rgba(239, 106, 94, .16);
+    --ok: #7dbb8b;
+    --link: #f08a7f;
+  }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 17px/1.6 var(--sans);
+}
+a { color: var(--link); text-underline-offset: 2px; }
+a:focus-visible, button:focus-visible { outline: 2px solid var(--ruby); outline-offset: 2px; }
+code { font-family: var(--mono); font-size: .88em; }
+p code, li code, td code { background: var(--paper-2); padding: .08em .3em; border-radius: 3px; }
+.wrap { max-width: var(--wrap); margin: 0 auto; padding: 0 20px; }
+
+/* Header */
+.top { border-bottom: 1px solid var(--rule); }
+.top .wrap { display: flex; align-items: center; justify-content: space-between; height: 56px; gap: 16px; }
+.brand { font-family: var(--mono); font-weight: 500; color: var(--ink); text-decoration: none; letter-spacing: -.01em; }
+.brand b { color: var(--ruby); font-weight: 500; }
+.top nav { display: flex; gap: 20px; font-size: 15px; }
+.top nav a { color: var(--ink-2); text-decoration: none; }
+.top nav a:hover { color: var(--ink); }
+@media (max-width: 680px) { .top nav a.opt { display: none; } }
+
+/* Hero */
+.hero { padding: 72px 0 56px; }
+.hero .wrap { display: grid; grid-template-columns: 1.05fr 1fr; gap: 56px; align-items: center; }
+.kicker { font-family: var(--mono); font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-2); margin: 0 0 18px; }
+h1 { font-family: var(--serif); font-weight: 400; font-size: clamp(44px, 6.4vw, 76px); line-height: .98; letter-spacing: -.015em; margin: 0 0 24px; }
+h1 em { color: var(--ruby); }
+.lede { font-size: 19px; color: var(--ink-2); margin: 0 0 28px; max-width: 34em; }
+.install { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.cmd { display: inline-flex; align-items: center; gap: 12px; background: var(--code-bg); color: var(--code-ink); font-family: var(--mono); font-size: 15px; padding: 10px 10px 10px 16px; border-radius: 6px; }
+.cmd span::before { content: "$ "; color: var(--code-dim); }
+.btn { font: 500 14px var(--sans); border: 1px solid var(--rule); background: transparent; color: var(--ink); padding: 9px 14px; border-radius: 6px; text-decoration: none; cursor: pointer; }
+.btn:hover { border-color: var(--ink-2); }
+.cmd .copy { border-color: #3a3630; color: var(--code-ink); padding: 4px 10px; font-size: 12px; }
+.hero-demo { min-width: 0; }
+@media (max-width: 880px) { .hero .wrap { grid-template-columns: 1fr; gap: 40px; } .hero { padding-top: 48px; } }
+
+/* Code panels */
+pre { margin: 0; overflow-x: auto; }
+.file { font-family: var(--mono); font-size: 12.5px; color: var(--code-dim); background: var(--code-bg); padding: 10px 16px 0; border-radius: 8px 8px 0 0; }
+pre.src, pre.out, pre.block { background: var(--code-bg); color: var(--code-ink); font: 13.5px/1.65 var(--mono); padding: 10px 0 14px; }
+pre.src { border-radius: 0; }
+pre.src code > span { display: block; padding: 0 16px 0 0; }
+pre.src code > span.hit { background: var(--ruby-soft); }
+pre.src i { display: inline-block; width: 3.2em; padding-right: 1.1em; text-align: right; color: var(--code-dim); font-style: normal; user-select: none; }
+pre.src code { font-size: inherit; }
+.err { text-decoration: underline wavy var(--ruby); text-decoration-thickness: 1.5px; text-underline-offset: 4px; text-decoration-skip-ink: none; }
+.err-line { text-decoration: underline wavy var(--ruby); text-decoration-thickness: 1.5px; text-underline-offset: 4px; }
+pre.out { border-top: 1px solid #2e2a25; border-radius: 0 0 8px 8px; padding: 12px 16px 14px; color: #cfc8bb; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; }
+pre.out a { color: #f08a7f; }
+pre.block { border-radius: 8px; padding: 14px 16px; font-size: 13.5px; }
+pre.block .c { color: var(--code-dim); }
+pre.block .ok { color: #8fcf9d; }
+.hero-demo pre.out { font-size: 12.5px; }
+
+/* Sections */
+section { padding: 72px 0; border-top: 1px solid var(--rule); }
+h2 { font-family: var(--serif); font-weight: 400; font-size: clamp(34px, 4.4vw, 50px); line-height: 1.05; letter-spacing: -.01em; margin: 0 0 16px; }
+h3 { font-size: 18px; font-weight: 600; margin: 0 0 6px; letter-spacing: -.005em; }
+.intro { color: var(--ink-2); font-size: 18px; max-width: 40em; margin: 0 0 40px; }
+.num { font-family: var(--mono); font-size: 13px; color: var(--ruby); letter-spacing: .06em; display: block; margin-bottom: 10px; }
+
+/* Stack */
+.stack { display: grid; grid-template-columns: repeat(3, 1fr); border-top: 2px solid var(--ink); }
+.stack > div { padding: 22px 24px 8px 0; }
+.stack > div + div { padding-left: 24px; border-left: 1px solid var(--rule); }
+.stack h3 { font-family: var(--mono); font-weight: 500; font-size: 16px; }
+.stack p { color: var(--ink-2); margin: 0 0 14px; font-size: 16px; }
+@media (max-width: 820px) { .stack { grid-template-columns: 1fr; } .stack > div + div { padding-left: 0; border-left: 0; border-top: 1px solid var(--rule); } }
+
+/* Cards */
+.cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 40px 32px; }
+.card p { color: var(--ink-2); font-size: 15.5px; margin: 0 0 14px; min-height: 3.2em; }
+@media (max-width: 880px) { .cards { grid-template-columns: minmax(0, 1fr); } .card p { min-height: 0; } }
+.note { font-size: 15px; color: var(--ink-2); margin-top: 36px; max-width: 46em; }
+
+/* Steps */
+.steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 28px; counter-reset: s; }
+.steps div { border-top: 2px solid var(--ink); padding-top: 16px; }
+.steps div::before { counter-increment: s; content: "0" counter(s); font-family: var(--mono); color: var(--ruby); font-size: 13px; display: block; margin-bottom: 8px; }
+.steps p { color: var(--ink-2); font-size: 15.5px; margin: 0; }
+@media (max-width: 880px) { .steps { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 520px) { .steps { grid-template-columns: 1fr; } }
+
+/* Setup */
+.two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 32px; align-items: start; }
+.two > div > h3 { margin-top: 28px; }
+.two > div > h3:first-child { margin-top: 0; }
+.two p { color: var(--ink-2); font-size: 16px; }
+@media (max-width: 880px) { .two { grid-template-columns: minmax(0, 1fr); } }
+.label { font-family: var(--mono); font-size: 12.5px; color: var(--ink-2); margin: 22px 0 8px; }
+
+/* Migration */
+ol.migrate { list-style: none; padding: 0; margin: 0; counter-reset: m; max-width: 46em; }
+ol.migrate li { counter-increment: m; position: relative; padding: 0 0 22px 52px; }
+ol.migrate li::before { content: counter(m); position: absolute; left: 0; top: -2px; width: 32px; height: 32px; border: 1px solid var(--ink); border-radius: 50%; display: grid; place-items: center; font: 500 14px var(--mono); }
+ol.migrate h3 { margin-bottom: 4px; }
+ol.migrate p { margin: 0; color: var(--ink-2); font-size: 16px; }
+
+/* Prompt */
+.prompt { background: var(--paper-2); border: 1px solid var(--rule); border-radius: 10px; margin-top: 36px; }
+.prompt header { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--rule); }
+.prompt header h3 { margin: 0; }
+.prompt header p { margin: 2px 0 0; color: var(--ink-2); font-size: 14px; }
+.prompt pre { padding: 18px; font: 13.5px/1.6 var(--mono); white-space: pre-wrap; color: var(--ink); max-height: 520px; overflow-y: auto; }
+
+/* Limits */
+.limits { columns: 2; column-gap: 40px; padding-left: 18px; margin: 0; color: var(--ink-2); font-size: 16px; }
+.limits li { break-inside: avoid; margin-bottom: 12px; }
+@media (max-width: 760px) { .limits { columns: 1; } }
+
+footer { border-top: 1px solid var(--rule); padding: 32px 0 48px; color: var(--ink-2); font-size: 14px; }
+footer .wrap { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="#">erb<b>_</b>check</a>
+    <nav>
+      <a class="opt" href="#catches">What it catches</a>
+      <a class="opt" href="#setup">Setup</a>
+      <a class="opt" href="#migrate">Migrating</a>
+      <a href="https://github.com/joevandyk/erb_check">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+<div class="hero">
+  <div class="wrap">
+    <div>
+      <p class="kicker">Sorbet + Herb + Rails</p>
+      <h1>Typed Rails, <em>templates</em> included.</h1>
+      <p class="lede">Sorbet checks your Ruby files but not the Ruby inside your ERB. erb_check closes that gap. It checks every template as the view its controllers actually render, with your models, helpers and routes typed, and reports each error at the template's own line and column. It runs in CI and in your editor.</p>
+      <div class="install">
+        <div class="cmd"><span>bundle add erb_check --group=development,test --require=false</span><button class="btn copy" data-copy="bundle add erb_check --group=development,test --require=false">Copy</button></div>
+        <a class="btn" href="https://github.com/joevandyk/erb_check#readme">Read the docs</a>
+      </div>
+    </div>
+    <div class="hero-demo">
+<div class="file">app/views/posts/show.html.erb</div>
+<pre class="src"><code><span class="hit"><i>1</i>&lt;h1&gt;&lt;%= @post.<span class="err">titel</span> %&gt;&lt;/h1&gt;</span><span><i>2</i>&lt;p class=&quot;byline&quot;&gt;</span><span class="hit"><i>3</i>  By &lt;%= @post.author.<span class="err">name</span> %&gt;</span><span class="hit"><i>4</i>  on &lt;%= @post.published_at.<span class="err">strftime</span>(&quot;%B %-d, %Y&quot;) %&gt;</span><span><i>5</i>&lt;/p&gt;</span><span><i>6</i>&lt;%= simple_format(@post.body) %&gt;</span><span class="hit"><i>7</i>&lt;p&gt;Updated &lt;%= <span class="err">time_ago_in_word</span>(@post.updated_at) %&gt; ago&lt;/p&gt;</span></code></pre>
+<pre class="out"><code>$ bundle exec erb_check check
+posts/show.html.erb:1:15: Method `titel` does not exist on `Post`
+posts/show.html.erb:3:23: Method `name` does not exist on `NilClass` component of `T.nilable(Author)`
+posts/show.html.erb:4:29: Method `strftime` does not exist on `NilClass` component of `T.nilable(ActiveSupport::TimeWithZone)`
+posts/show.html.erb:7:16: Method `time_ago_in_word` does not exist on `the template`</code></pre>
+    </div>
+  </div>
+</div>
+
+<section id="stack">
+  <div class="wrap">
+    <h2>A Rails app you can type end to end</h2>
+    <p class="intro">Models, controllers and helpers have been checkable for years. Templates were the gap, and in most apps they're where the most untested Ruby lives. Three tools now cover the whole request.</p>
+    <div class="stack">
+      <div>
+        <h3>Sorbet + Tapioca</h3>
+        <p>Sorbet type-checks Ruby in seconds. Tapioca writes its signatures for your gems and for what Rails generates at runtime: every column, association, scope, route helper and URL helper.</p>
+        <p><a href="https://sorbet.org">sorbet.org</a> · <a href="https://github.com/Shopify/tapioca">tapioca</a></p>
+      </div>
+      <div>
+        <h3>Herb</h3>
+        <p>A real parser for HTML with ERB in it. The upcoming Rails 8.2 compiles HTML templates with it by default. When your app compiles with Herb, erb_check compiles with Herb too, so it checks the Ruby your app runs. <code>herb-lint</code> checks the HTML.</p>
+        <p><a href="https://herb-tools.dev">herb-tools.dev</a> · <a href="https://reactionview.dev">ReActionView</a></p>
+      </div>
+      <div>
+        <h3>erb_check</h3>
+        <p>Compiles each template the way Rails does, places it in a class with exactly the helpers its controllers give it, runs Sorbet over it with the rest of your app, and maps every error back to the template byte for byte.</p>
+        <p><a href="https://github.com/joevandyk/erb_check">GitHub</a> · <a href="https://rubygems.org/gems/erb_check">RubyGems</a></p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="catches">
+  <div class="wrap">
+    <h2>What it catches</h2>
+    <p class="intro">Each example below comes from one small Rails 8.1 app, a blog with a public site and an admin area. The output is exactly what <code>erb_check check</code> printed for it. Each of these bugs passes <code>srb tc</code> and would only surface at runtime.</p>
+    <div class="cards">
+<article class="card">
+  <h3>A typo on a model</h3>
+  <p><code>@post</code> is a <code>Post</code> because the controller assigned it from <code>Post.find</code>, so Sorbet knows its columns.</p>
+  <div class="file">posts/show.html.erb</div>
+  <pre class="src"><code><span class="hit"><i>1</i>&lt;h1&gt;&lt;%= @post.<span class="err">titel</span> %&gt;&lt;/h1&gt;</span><span><i>2</i>&lt;p class=&quot;byline&quot;&gt;</span><span><i>3</i>  By &lt;%= @post.author.name %&gt;</span></code></pre>
+  <pre class="out"><code>app/views/posts/show.html.erb:1:15: Method `titel` does not exist on `Post` <a href="https://srb.help/7003">https://srb.help/7003</a>
+  Got `Post` originating from:
+    (erb_check generated code):
+  Did you mean `title`?
+    sorbet/rbi/dsl/post.rbi:888: Defined here</code></pre>
+</article>
+<article class="card">
+  <h3>A column that can be nil</h3>
+  <p>A draft has no <code>published_at</code>. This page would raise on the first unpublished post anyone opens.</p>
+  <div class="file">posts/show.html.erb</div>
+  <pre class="src"><code><span><i>2</i>&lt;p class=&quot;byline&quot;&gt;</span><span><i>3</i>  By &lt;%= @post.author.name %&gt;</span><span class="hit"><i>4</i>  on &lt;%= @post.published_at.<span class="err">strftime</span>(&quot;%B %-d, %Y&quot;) %&gt;</span><span><i>5</i>&lt;/p&gt;</span></code></pre>
+  <pre class="out"><code>app/views/posts/show.html.erb:4:29: Method `strftime` does not exist on `NilClass` component of `T.nilable(ActiveSupport::TimeWithZone)` <a href="https://srb.help/7003">https://srb.help/7003</a>
+  Got `T.nilable(ActiveSupport::TimeWithZone)` originating from:
+    app/views/posts/show.html.erb:4:</code></pre>
+</article>
+<article class="card">
+  <h3>An association that can be nil</h3>
+  <p>Tapioca types a <code>belongs_to</code> reader as nilable. Handle the nil, or use <code>T.must</code> when the column is <code>NOT NULL</code>.</p>
+  <div class="file">posts/show.html.erb</div>
+  <pre class="src"><code><span><i>2</i>&lt;p class=&quot;byline&quot;&gt;</span><span class="hit"><i>3</i>  By &lt;%= @post.author.<span class="err">name</span> %&gt;</span><span><i>4</i>  on &lt;%= @post.published_at.strftime(&quot;%B %-d, %Y&quot;) %&gt;</span></code></pre>
+  <pre class="out"><code>app/views/posts/show.html.erb:3:23: Method `name` does not exist on `NilClass` component of `T.nilable(Author)` <a href="https://srb.help/7003">https://srb.help/7003</a>
+  Got `T.nilable(Author)` originating from:
+    app/views/posts/show.html.erb:3:</code></pre>
+</article>
+<article class="card">
+  <h3>A misspelled helper</h3>
+  <p>Every Rails helper, route helper and <code>helper_method</code> the controller has is known to Sorbet, along with its signature.</p>
+  <div class="file">posts/show.html.erb</div>
+  <pre class="src"><code><span><i>6</i>&lt;%= simple_format(@post.body) %&gt;</span><span class="hit"><i>7</i>&lt;p&gt;Updated &lt;%= <span class="err">time_ago_in_word</span>(@post.updated_at) %&gt; ago&lt;/p&gt;</span></code></pre>
+  <pre class="out"><code>app/views/posts/show.html.erb:7:16: Method `time_ago_in_word` does not exist on `the template` <a href="https://srb.help/7003">https://srb.help/7003</a>
+  Got `the template` originating from:
+    (erb_check generated code):
+  Did you mean `time_ago_in_words`?
+    sorbet/rbi/gems/actionview@8.1.4.1.rbi:3521: Defined here</code></pre>
+</article>
+<article class="card">
+  <h3>A helper only one controller has</h3>
+  <p>Both the public list and the admin list render this partial. <code>current_admin</code> exists only in the admin controllers, so the public page would raise.</p>
+  <div class="file">posts/_post.html.erb</div>
+  <pre class="src"><code><span><i>7</i>  &lt;% end %&gt;</span><span class="hit"><i>8</i>  &lt;% if <span class="err">current_admin</span> %&gt;</span><span><i>9</i>    &lt;%= link_to &quot;Edit&quot;, edit_admin_post_path(post) %&gt;</span><span><i>10</i>  &lt;% end %&gt;</span></code></pre>
+  <pre class="out"><code>app/views/posts/_post.html.erb:8:9: Method `current_admin` does not exist on `the template` <a href="https://srb.help/7003">https://srb.help/7003</a>
+  Got `the template` originating from:
+    app/views/posts/_post.html.erb:1:
+  Did you mean `current_page?`?
+    sorbet/rbi/gems/actionview@8.1.4.1.rbi:10727: Defined here</code></pre>
+</article>
+<article class="card">
+  <h3>A route that doesn't exist</h3>
+  <p>There is no edit route for admin posts. The partial is checked once for each controller that renders it.</p>
+  <div class="file">posts/_post.html.erb</div>
+  <pre class="src"><code><span><i>8</i>  &lt;% if current_admin %&gt;</span><span class="hit"><i>9</i>    &lt;%= link_to &quot;Edit&quot;, <span class="err">edit_admin_post_path</span>(post) %&gt;</span><span><i>10</i>  &lt;% end %&gt;</span></code></pre>
+  <pre class="out"><code>app/views/posts/_post.html.erb:9:25: Method `edit_admin_post_path` does not exist on `the template` <a href="https://srb.help/7003">https://srb.help/7003</a>
+  (checked as Admin::PostsController, PostsController)
+  Got `the template` originating from:
+    app/views/posts/_post.html.erb:1:
+  Did you mean `admin_posts_path`?
+    sorbet/rbi/dsl/generated_path_helpers_module.rbi:13: Defined here</code></pre>
+</article>
+<article class="card">
+  <h3>The wrong type passed to a partial</h3>
+  <p>The partial declares <code>post: ::Post</code> in its <code>locals_sig</code>, so the value at the call is checked against it.</p>
+  <div class="file">posts/index.html.erb</div>
+  <pre class="src"><code><span><i>2</i>&lt;% @posts.each do |post| %&gt;</span><span class="hit"><i>3</i>  &lt;%= render &quot;posts/post&quot;, post: <span class="err">post.title</span> %&gt;</span><span><i>4</i>&lt;% end %&gt;</span></code></pre>
+  <pre class="out"><code>app/views/posts/index.html.erb:3:34: Expected `Post` but found `T.nilable(String)` for argument `post` <a href="https://srb.help/7002">https://srb.help/7002</a>
+  Expected `Post` for argument `post` of the rendered template&#x27;s `locals_sig`:
+    app/views/posts/_post.html.erb:2:
+  Got `T.nilable(String)` originating from:
+    app/views/posts/index.html.erb:3:</code></pre>
+</article>
+<article class="card">
+  <h3>A missing required local</h3>
+  <p>Strict locals are keyword arguments. A literal <code>render</code> that leaves one out is reported at the call, before Rails raises at runtime.</p>
+  <div class="file">posts/index.html.erb</div>
+  <pre class="src"><code><span><i>4</i>&lt;% end %&gt;</span><span class="hit"><i>5</i><span class="err-line">&lt;%= render &quot;posts/post&quot;, compact: true %&gt;</span></span></code></pre>
+  <pre class="out"><code>app/views/posts/index.html.erb:5: Renders app/views/posts/_post.html.erb without required locals post [ERB1001]</code></pre>
+</article>
+
+    </div>
+    <p class="note">Fixed, the same app reports <code>0 template errors</code>. Sorbet checks calls on what it can type: helpers, routes, constants, typed locals, controller instance variables whose type the action proves, and chains from those. A local without a <code>locals_sig</code> is <code>T.untyped</code>, so calls on it go unchecked until you type it.</p>
+  </div>
+</section>
+
+<section id="how">
+  <div class="wrap">
+    <h2>How it works</h2>
+    <p class="intro">Nothing changes in Sorbet, and erb_check doesn't boot Rails to compile templates. It reads one snapshot of your app and your source.</p>
+    <div class="steps">
+      <div><h3>Snapshot</h3><p>Boots the app once and records each controller's helpers, <code>helper_method</code>s, layout, callbacks and routes, plus your components and their slots.</p></div>
+      <div><h3>Render graph</h3><p>Follows every literal <code>render</code> the way Rails resolves it, so a partial two controllers render is checked as both.</p></div>
+      <div><h3>Compile</h3><p>Each template becomes a method on a class that has its controller's view helpers. Strict locals become keyword arguments, and instance variables get the types the action assigns.</p></div>
+      <div><h3>Map back</h3><p>Sorbet checks the generated code alongside your app. Every error moves to the template's line and column, and an error found in several controllers is reported once.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="setup">
+  <div class="wrap">
+    <h2>Recommended setup</h2>
+    <p class="intro">Rails 7.1 or later, Sorbet, Tapioca 0.19.1 or later. If your app already runs Sorbet, start at the third command.</p>
+    <div class="two">
+      <div>
+        <div class="label">Gemfile</div>
+<pre class="block"><code>gem "sorbet-runtime"
+
+group :development, :test do
+  gem "sorbet", require: false
+  gem "tapioca", "&gt;= 0.19.1", require: false
+  gem "erb_check", require: false
+end</code></pre>
+        <div class="label">Terminal</div>
+<pre class="block"><code>bundle install
+bundle exec tapioca init     <span class="c"># sorbet/config and RBIs for your gems</span>
+bundle exec tapioca dsl      <span class="c"># RBIs for models, routes, helpers</span>
+echo "--ignore=sorbet/erb_check/" &gt;&gt; sorbet/config
+echo "/sorbet/erb_check" &gt;&gt; .gitignore
+bundle exec erb_check snapshot
+bundle exec erb_check check
+<span class="ok">0 template errors, 0 in the baseline, 0 new; 0 errors in Ruby files</span></code></pre>
+      </div>
+      <div>
+        <h3>In CI</h3>
+        <p>Run these after your test database is set up. <code>check</code> exits non-zero on any new template error, and on any Sorbet error elsewhere in the app.</p>
+<pre class="block"><code>bundle exec tapioca dsl
+bundle exec erb_check snapshot
+bundle exec erb_check check</code></pre>
+        <p>Each run also hands Sorbet a file with a deliberate error and fails if Sorbet doesn't report it. A misconfiguration that leaves your templates unchecked can't pass.</p>
+        <h3>In your editor</h3>
+        <p><code>erb_check lsp</code> stands in front of Sorbet's language server. Point your editor's Ruby and ERB files at it, and templates get errors as you type, plus hover, go to definition and completion. Neovim:</p>
+<pre class="block"><code>vim.lsp.config("erb_check", {
+  cmd = { "bundle", "exec", "erb_check", "lsp" },
+  filetypes = { "ruby", "eruby" },
+  root_markers = { ".erbcheck.yml", "Gemfile" },
+})
+vim.lsp.enable("erb_check")</code></pre>
+        <h3>Typing a partial</h3>
+<pre class="block"><code>&lt;%# locals: (post:, compact: false) -%&gt;
+&lt;%# locals_sig: post: ::Post, compact: T::Boolean %&gt;</code></pre>
+        <p>Rails enforces the first line at runtime. The second gives Sorbet the types, and every literal <code>render</code> of the partial is checked against both.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="migrate">
+  <div class="wrap">
+    <h2>Migrating an existing app</h2>
+    <p class="intro">You don't fix everything on day one. Record today's errors, fail CI on new ones, and type the templates you touch.</p>
+    <ol class="migrate">
+      <li><h3>Get Sorbet running on your Ruby</h3><p>Run <code>tapioca init</code> and <code>tapioca dsl</code>, then get <code>srb tc</code> passing. Files can start at <code># typed: false</code>. Templates are checked at <code>typed: true</code> regardless.</p></li>
+      <li><h3>See where you stand</h3><p>Run <code>erb_check snapshot</code>, then <code>erb_check check --all</code> for every template error and <code>erb_check report</code> for coverage: how many instance variable reads are typed, and which render calls erb_check couldn't follow.</p></li>
+      <li><h3>Baseline, then gate CI</h3><p><code>erb_check baseline</code> writes today's errors to <code>.erbcheck-baseline.json</code>. Commit it and add <code>check</code> to CI. From then on only new errors fail the build.</p></li>
+      <li><h3>Make renders literal</h3><p><code>render @order</code> and <code>render partial: name</code> can't be followed. <code>render "orders/order", order: order</code> can, so the partial gets checked as the controllers that really render it.</p></li>
+      <li><h3>Declare and type locals</h3><p>Add <code>locals:</code> and <code>locals_sig:</code> to partials as you touch them. This is where most real bugs turn up: a nil association, a nil timestamp, the wrong object passed in.</p></li>
+      <li><h3>Burn down the baseline</h3><p>Fix each error the way you'd fix it in Ruby. Handle a nil that can happen, use <code>T.must</code> where it can't, and assign a repeated call to a local so Sorbet can narrow it. Re-run <code>baseline</code> as the list shrinks, until the file is empty.</p></li>
+    </ol>
+
+    <div class="prompt">
+      <header>
+        <div>
+          <h3>A prompt for your coding agent</h3>
+          <p>Paste it into Claude Code, Codex or Cursor at the root of your app. We tried it on a scaffolded Rails 8.1 store with three nil bugs planted in its templates. The agent found all three, fixed the two that could crash with a test for each, and used <code>T.must</code> on the association that can't be nil.</p>
+        </div>
+        <button class="btn" data-copy-target="prompt-text">Copy prompt</button>
+      </header>
+      <pre id="prompt-text">Set up Sorbet and erb_check in this Rails app so that the Ruby in every ERB template is type-checked in CI, then fix what they find. Read the erb_check README first: https://github.com/joevandyk/erb_check#readme
+
+1. Add the gems: `sorbet-runtime` at the top level, and `sorbet`, `tapioca` (&gt;= 0.19.1) and `erb_check` in the development and test groups with `require: false`. Run `bundle install`.
+
+2. Run `bundle exec tapioca init` and `bundle exec tapioca dsl`. Add `--ignore=sorbet/erb_check/` to `sorbet/config` and `/sorbet/erb_check` to `.gitignore`.
+
+3. Get `bundle exec srb tc` passing. Mark each Ruby file `# typed: true` where Sorbet passes with no change or a small one, and leave the rest at `# typed: false`.
+
+4. Run `bundle exec erb_check snapshot`, `bundle exec erb_check check --all` and `bundle exec erb_check report`. Expect few errors at first: Sorbet checks nothing called on an untyped local, and most bugs turn up in step 5.
+
+5. Make every partial declare its locals and their types:
+   `&lt;%# locals: (order:, compact: false) -%&gt;`
+   `&lt;%# locals_sig: order: ::Order, compact: T::Boolean %&gt;`
+   Rails enforces strict locals at runtime, so first find every caller and make each one pass exactly those locals. Replace renders erb_check can&#x27;t follow (`render @order`, `render order`, `render partial: name`) with literal ones (`render &quot;orders/order&quot;, order: order`). Keep collection renders working.
+
+6. Fix each error in the template, the way you&#x27;d fix it in Ruby:
+   - A value that can be nil really can be, so handle it: `if (placed_at = @order.placed_at)`, `&amp;.`, or a fallback.
+   - Use `T.must` only where nil is impossible and Sorbet can&#x27;t know it, such as a `belongs_to` whose column is NOT NULL.
+   - Sorbet doesn&#x27;t narrow a repeated method call, so assign the value to a local once and test that.
+   - Don&#x27;t silence errors with `T.unsafe`, `&lt;%# typed: false %&gt;` or `&lt;%# erb_check: ignore %&gt;`.
+   When an error is a real bug, add a test or fixture that would have caught it.
+
+7. Re-run `bundle exec erb_check snapshot` after changing controllers or helpers, and repeat until `bundle exec erb_check check --all` reports 0 template errors. If an error needs a product decision, run `bundle exec erb_check baseline` to record it and list it for me. Don&#x27;t hide any others.
+
+8. Run the test suite. Report any test that was already failing before your changes; don&#x27;t change unrelated behavior to fix it. Add a CI step that runs `bundle exec tapioca dsl`, `bundle exec erb_check snapshot` and `bundle exec erb_check check`.
+
+9. Tell me which errors were real bugs, how you fixed each, and anything you baselined.</pre>
+    </div>
+  </div>
+</section>
+
+<section id="limits">
+  <div class="wrap">
+    <h2>Limits</h2>
+    <p class="intro">What it can't check yet, so you know where to look.</p>
+    <ul class="limits">
+      <li>Calls on untyped locals and on instance variables whose type the action doesn't prove aren't checked. <code>erb_check report</code> shows how many are typed.</li>
+      <li>Render targets that aren't literal (<code>render @post</code>, <code>render partial: name</code>) can't be followed. A partial only they reach is checked as its directory's controller, or as the controller you pin in <code>.erbcheck.yml</code>.</li>
+      <li>Values passed from controllers, helpers and collection renders aren't checked against a partial's <code>locals_sig</code> yet.</li>
+      <li>Sorbet doesn't narrow on <code>defined?(local)</code> or <code>respond_to?(:helper)</code>. Declare the local with a default instead.</li>
+      <li>Sorbet doesn't narrow a repeated method call, such as <code>if @post.author</code> followed by <code>@post.author.name</code>. Assign it to a local once.</li>
+      <li>The editor server reads the snapshot when it starts. Restart it after adding a controller, helper or component.</li>
+    </ul>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>erb_check is MIT licensed. Built by <a href="https://github.com/joevandyk">Joe Van Dyk</a>.</span>
+    <span><a href="https://github.com/joevandyk/erb_check">GitHub</a> · <a href="https://rubygems.org/gems/erb_check">RubyGems</a> · <a href="https://github.com/joevandyk/erb_check/blob/main/CHANGELOG.md">Changelog</a></span>
+  </div>
+</footer>
+
+<script>
+document.querySelectorAll("[data-copy], [data-copy-target]").forEach(function (button) {
+  button.addEventListener("click", function () {
+    var text = button.dataset.copy || document.getElementById(button.dataset.copyTarget).textContent;
+    var label = button.textContent;
+    navigator.clipboard.writeText(text).then(function () {
+      button.textContent = "Copied";
+      setTimeout(function () { button.textContent = label; }, 1500);
+    });
+  });
+});
+</script>
+</body>
+</html>

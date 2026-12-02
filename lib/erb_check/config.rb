@@ -61,6 +61,11 @@ module ErbCheck
 
     DEFAULTS.each_key { |key| define_method(key) { @values[key] } }
 
+    # This config with some values replaced.
+    def with(values)
+      self.class.new(app_root, @values.merge(values))
+    end
+
     def path(*parts)
       File.join(app_root, *parts)
     end

@@ -19,6 +19,7 @@ require_relative "erb_check/snapshot_runner"
 require_relative "erb_check/compiler"
 require_relative "erb_check/diagnostics"
 require_relative "erb_check/baseline"
+require_relative "erb_check/suggest_sigs"
 require_relative "erb_check/lsp"
 
 # Type-checks the Ruby in Rails ERB templates with Sorbet. See README.md.

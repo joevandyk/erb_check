@@ -22,10 +22,15 @@ module ErbCheck
     KEYWORDS = %w[alias and begin break case class def defined? do else elsif end ensure false for if in module next
                   nil not or redo rescue retry return self super then true undef unless until when while yield].freeze
 
-    attr_reader :units, :findings, :graph, :registry, :skipped, :programs_by_template, :local_type_programs, :ivar_coverage
+    attr_reader :units, :findings, :graph, :registry, :skipped, :programs_by_template, :local_type_programs, :ivar_coverage,
+                :reveals
 
-    def initialize(config)
+    # `reveal`: templates whose callers' values are wrapped in T.reveal_type rather than checked, recorded in
+    # `reveals` as { [caller path, value offset] => [template, local name, caller] }.
+    def initialize(config, reveal: [])
       @config = config
+      @reveal = reveal.to_set
+      @reveals = {}
       @snapshot = JSON.parse(File.read(config.output_path("snapshot.json")))
       @inventory = Inventory.new(config.app_root, config.roots)
       @templates = @inventory.templates.dup
@@ -173,14 +178,18 @@ module ErbCheck
     def value_checks(template, source, controllers)
       by_value = Hash.new { |h, k| h[k] = Set.new }
       controllers.each do |controller|
-        @graph.arguments(template, source, controller).each do |callee, name, node|
-          by_value[[node.location.start_offset, node.location.length, name]] << callee
+        @graph.arguments(template, source, controller).each do |callee, name, node, line|
+          by_value[[node.location.start_offset, node.location.length, name, line]] << callee
         end
       end
-      by_value.filter_map do |(offset, length, name), callees|
+      by_value.filter_map do |(offset, length, name, line), callees|
         next unless callees.size == 1
 
         callee = callees.first
+        if @reveal.include?(callee)
+          @reveals[[template.path, offset]] = [callee, name, "#{template.path}:#{line}"]
+          next [offset, length, "T.reveal_type("]
+        end
         next unless typed_locals(callee).include?(name)
 
         [offset, length, "#{local_types_class(callee)}.check_#{name}("]

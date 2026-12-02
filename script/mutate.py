@@ -72,6 +72,14 @@ ROWS = [
   ("snapshot retaken every run", G+"cli.rb", "      reason = runner.reason or return true\n", "      reason = runner.reason || \"forced\"\n", 1),
   ("editor refuses without a snapshot", G+"lsp.rb", "          @snapshot.run\n", "          return 1\n", 1),
   ("failed snapshot ignored", G+"snapshot_runner.rb", '      raise Error, "`erb_check snapshot` failed: #{output}" unless status.success?\n', "", 1),
+  ("suggested private type escapes", G+"suggest_sigs.rb", 'usable = TypeProbe.new(@config, "suggest_probes").usable(drafts.flat_map { |_, typed, _| typed.values }.uniq)', "usable = drafts.flat_map { |_, typed, _| typed.values }", 1),
+  ("nil caller not nilable", G+"suggest_sigs.rb", 'next nilable = true if type == "::NilClass"', 'next if type == "::NilClass"', 1),
+  ("nil default not nilable", G+"suggest_sigs.rb", 'nilable = param.default == "nil"', "nilable = false", 1),
+  ("disagreeing callers typed", G+"suggest_sigs.rb", "case by_type.size", "case [by_type.size, 1].min", 1),
+  ("untyped caller ignored", G+"suggest_sigs.rb", 'next notes << "#{param.name} left out: untyped at #{listed(untyped)}" if untyped.any?', "found = found.transform_values(&:compact).reject { |_, t| t.empty? } if untyped.any?", 1),
+  ("callers' values not revealed", G+"compiler.rb", '          next [offset, length, "T.reveal_type("]', "          next", 1),
+  ("Ruby callers ignored", G+"suggest_sigs.rb", "@compiler.graph.ruby_arguments.each", "[].each", 1),
+  ("trim style ignored", G+"suggest_sigs.rb", 'trim = source[close - 1] == "-" ? "-" : ""', 'trim = ""', 1),
 ]
 only = sys.argv[1:]
 missed = []

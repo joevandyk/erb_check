@@ -76,7 +76,7 @@ module ErbCheck
       dir = File.dirname(template.name)
       template_calls(template, source).flat_map do |call|
         resolved = resolve(call, controller, in_view: true, caller_dir: dir)
-        next [] unless resolved.is_a?(Resolution) && resolved.targets.size == 1 && resolved.values
+        next [] unless resolved.is_a?(Resolution) && resolved.targets.size == 1 && hash_keys(resolved.values)&.any?
         next [] if keyword_node(call, "collection") || keyword_node(call, "object")
 
         resolved.values.elements.filter_map do |el|

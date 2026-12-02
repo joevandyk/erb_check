@@ -226,6 +226,14 @@ RSpec.describe "erb_check check" do
     end
   end
 
+  it "compiles a template that passes a partial locals it can't read" do
+    app = files.merge("app/views/gadgets/show.html.erb" => "<%= render partial: 'widgets/card', locals: T.unsafe({}) %>\n<%= 1.nope %>\n")
+    with_app(app) do |root|
+      diagnostics, = check(root, app_snapshot)
+      expect(diagnostics.select { |d| d.path == "app/views/gadgets/show.html.erb" }.map(&:line)).to eq([2])
+    end
+  end
+
   it "checks a locals_sig that types only some locals, in the locals' order" do
     app = files.merge("app/views/widgets/_tag.html.erb" => <<~ERB, "app/views/widgets/show.html.erb" => "<%= render 'widgets/tag', widget: 1 %>\n")
       <%# locals: (widget:, compact: false, size: nil) -%>

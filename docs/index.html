@@ -214,7 +214,7 @@ posts/show.html.erb:7:16: Method `time_ago_in_word` does not exist on `the templ
       </div>
       <div>
         <h3>Herb</h3>
-        <p>A real parser for HTML with ERB in it, and the default compiler for HTML templates in Rails 8.2, on Rails main now. erb_check reads every template with it, and where your app compiles with Rails' Herb handler, erb_check compiles with it too. <code>herb-lint</code> checks the HTML.</p>
+        <p>A real parser for HTML with ERB in it, and the default compiler for HTML templates in Rails 8.2, on Rails main now. erb_check reads every template with it, and where your app compiles with Herb, through Rails 8.2 or ReActionView, erb_check compiles with it too. <code>herb-lint</code> checks the HTML.</p>
         <p><a href="https://herb-tools.dev">herb-tools.dev</a> · <a href="https://reactionview.dev">ReActionView</a></p>
       </div>
       <div>
@@ -288,7 +288,7 @@ posts/show.html.erb:7:16: Method `time_ago_in_word` does not exist on `the templ
   <div class="file">posts/_post.html.erb</div>
   <pre class="src"><code><span><i>8</i>  &lt;% if current_admin %&gt;</span><span class="hit"><i>9</i>    &lt;%= link_to &quot;Edit&quot;, <span class="err">edit_admin_post_path</span>(post) %&gt;</span><span><i>10</i>  &lt;% end %&gt;</span></code></pre>
   <pre class="out"><code>app/views/posts/_post.html.erb:9:25: Method `edit_admin_post_path` does not exist on `the template` <a href="https://srb.help/7003">https://srb.help/7003</a>
-  (checked as Admin::PostsController, PostsController)
+  (checked as PostsController, Admin::PostsController)
   Got `the template` originating from:
     app/views/posts/_post.html.erb:1:
   Did you mean `admin_posts_path`?
@@ -298,7 +298,7 @@ posts/show.html.erb:7:16: Method `time_ago_in_word` does not exist on `the templ
   <h3>The wrong type passed to a partial</h3>
   <p>The partial declares <code>post: ::Post</code> in its <code>locals_sig</code>, so the value at the call is checked against it.</p>
   <div class="file">posts/_post.html.erb</div>
-  <pre class="src"><code><span><i>1</i>&lt;%# locals: (post:, compact: false) -%&gt;</span><span><i>2</i>&lt;%# locals_sig: post: ::Post, compact: T::Boolean %&gt;</span></code></pre>
+  <pre class="src"><code><span><i>1</i>&lt;%# locals: (post:, compact: false) -%&gt;</span><span><i>2</i>&lt;%# locals_sig: sig { params(post: ::Post, compact: T::Boolean).void } %&gt;</span></code></pre>
   <div class="file next">posts/index.html.erb</div>
   <pre class="src"><code><span><i>2</i>&lt;% @posts.each do |post| %&gt;</span><span class="hit"><i>3</i>  &lt;%= render &quot;posts/post&quot;, post: <span class="err">post.title</span> %&gt;</span><span><i>4</i>&lt;% end %&gt;</span></code></pre>
   <pre class="out"><code>app/views/posts/index.html.erb:3:34: Expected `Post` but found `T.nilable(String)` for argument `post` <a href="https://srb.help/7002">https://srb.help/7002</a>
@@ -311,7 +311,7 @@ posts/show.html.erb:7:16: Method `time_ago_in_word` does not exist on `the templ
   <h3>A missing required local</h3>
   <p>Strict locals are keyword arguments. A literal <code>render</code> that leaves one out is reported at the call, before Rails raises at runtime.</p>
   <div class="file">posts/_post.html.erb</div>
-  <pre class="src"><code><span><i>1</i>&lt;%# locals: (post:, compact: false) -%&gt;</span><span><i>2</i>&lt;%# locals_sig: post: ::Post, compact: T::Boolean %&gt;</span></code></pre>
+  <pre class="src"><code><span><i>1</i>&lt;%# locals: (post:, compact: false) -%&gt;</span><span><i>2</i>&lt;%# locals_sig: sig { params(post: ::Post, compact: T::Boolean).void } %&gt;</span></code></pre>
   <div class="file next">posts/index.html.erb</div>
   <pre class="src"><code><span><i>4</i>&lt;% end %&gt;</span><span class="hit"><i>5</i><span class="err-line">&lt;%= render &quot;posts/post&quot;, compact: true %&gt;</span></span></code></pre>
   <pre class="out"><code>app/views/posts/index.html.erb:5: Renders app/views/posts/_post.html.erb without required locals post [ERB1001]</code></pre>
@@ -376,7 +376,7 @@ bundle exec erb_check check</code></pre>
 vim.lsp.enable("erb_check")</code></pre>
         <h3>Typing a partial</h3>
 <pre class="block"><code>&lt;%# locals: (post:, compact: false) -%&gt;
-&lt;%# locals_sig: post: ::Post, compact: T::Boolean %&gt;</code></pre>
+&lt;%# locals_sig: sig { params(post: ::Post, compact: T::Boolean).void } %&gt;</code></pre>
         <p>Rails enforces the first line at runtime. The second gives Sorbet the types, and every literal <code>render</code> of the partial is checked against both.</p>
       </div>
     </div>
@@ -416,7 +416,7 @@ vim.lsp.enable("erb_check")</code></pre>
 
 5. Make every partial declare its locals and their types:
    `&lt;%# locals: (order:, compact: false) -%&gt;`
-   `&lt;%# locals_sig: order: ::Order, compact: T::Boolean %&gt;`
+   `&lt;%# locals_sig: sig { params(order: ::Order, compact: T::Boolean).void } %&gt;`
    Rails enforces strict locals at runtime, so first find every caller and make each one pass exactly those locals. Replace renders erb_check can&#x27;t follow (`render @order`, `render order`, `render partial: name`) with literal ones (`render &quot;orders/order&quot;, order: order`). Keep collection renders working.
 
 6. Fix each error in the template, the way you&#x27;d fix it in Ruby:
@@ -445,7 +445,6 @@ vim.lsp.enable("erb_check")</code></pre>
       <li>Values passed from controllers, helpers and collection renders aren't checked against a partial's <code>locals_sig</code> yet.</li>
       <li>Sorbet doesn't narrow on <code>defined?(local)</code> or <code>respond_to?(:helper)</code>. Declare the local with a default instead.</li>
       <li>Sorbet doesn't narrow a repeated method call, such as <code>if @post.author</code> followed by <code>@post.author.name</code>. Assign it to a local once.</li>
-      <li>On Rails 7.1 to 8.1, ReActionView's <code>config.intercept_erb = true</code> switches <code>.html.erb</code> templates to Herb. erb_check still compiles those with Erubi, and it skips <code>.html.herb</code> files.</li>
       <li>The editor server reads the snapshot when it starts. Restart it after adding a controller, helper or component.</li>
     </ul>
   </div>

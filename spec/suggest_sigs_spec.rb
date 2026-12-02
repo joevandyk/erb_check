@@ -35,6 +35,9 @@ RSpec.describe "erb_check suggest-sigs" do
           def legacy
             render partial: "widgets/card", locals: { widget: Widget.new, note: nil }
           end
+          def other
+            render partial: "widgets/loose", locals: T.unsafe({})
+          end
         end
       RUBY
       "app/controllers/gadgets_controller.rb" => "# typed: true\nclass GadgetsController < ActionController::Base\n  def show; end\nend\n",
@@ -85,7 +88,7 @@ RSpec.describe "erb_check suggest-sigs" do
         "app/views/widgets/_card.html.erb:1: <%# locals_sig: sig { params(widget: ::Widget, note: T.nilable(::String), " \
         "size: T.nilable(::Integer)).void } -%>",
         "app/views/widgets/_loose.html.erb:1: no locals_sig",
-        "  thing left out: untyped at app/views/widgets/show.html.erb:3",
+        "  thing left out: untyped at app/controllers/widgets_controller.rb:8, app/views/widgets/show.html.erb:3",
         "app/views/widgets/_pair.html.erb:1:   <%# locals_sig: sig { params(left: ::Widget).void } %>",
         "  right left out: callers disagree: ::String at app/views/gadgets/show.html.erb:1, " \
         "::Integer at app/views/widgets/show.html.erb:2",

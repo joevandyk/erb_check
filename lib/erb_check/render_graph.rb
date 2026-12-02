@@ -97,7 +97,7 @@ module ErbCheck
           next if !controller || wrapper_for(call, namespace) || keyword_node(call, "collection") || keyword_node(call, "object")
 
           resolved = concrete(controller).map { |name| resolve(call, name, in_view: false, caller_dir: nil) }
-          next unless resolved.all?(Resolution) && resolved.first&.values
+          next unless resolved.all?(Resolution) && hash_keys(resolved.first&.values)&.any?
 
           targets = resolved.flat_map(&:targets).uniq
           next unless targets.size == 1

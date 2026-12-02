@@ -70,12 +70,12 @@ RSpec.describe "controller ivars" do
   end
 
   it "only copies reusable Sorbet types, widening literals and rejecting nested unknowns" do
-    expect(ErbCheck::IvarTypes.type_expression('T::Array[T.any(Order, Other)]')).to eq('T::Array[T.any(::Order, ::Other)]')
-    expect(ErbCheck::IvarTypes.type_expression('T.nilable(Order)')).to eq('T.nilable(::Order)')
-    expect(ErbCheck::IvarTypes.type_expression('String("hello")')).to eq('::String')
-    expect(ErbCheck::IvarTypes.type_expression('FalseClass')).to eq('::T::Boolean')
+    expect(ErbCheck::TypeProbe.type_expression('T::Array[T.any(Order, Other)]')).to eq('T::Array[T.any(::Order, ::Other)]')
+    expect(ErbCheck::TypeProbe.type_expression('T.nilable(Order)')).to eq('T.nilable(::Order)')
+    expect(ErbCheck::TypeProbe.type_expression('String("hello")')).to eq('::String')
+    expect(ErbCheck::TypeProbe.type_expression('FalseClass')).to eq("T::Boolean")
     ['T::Array[T.untyped]', 'T.any(Order, T.untyped)', '[Order, Other]', '{foo: Order}', 'T.attached_class', 'T.class_of(Order)'].each do |type|
-      expect(ErbCheck::IvarTypes.type_expression(type)).to be_nil
+      expect(ErbCheck::TypeProbe.type_expression(type)).to be_nil
     end
   end
 

@@ -53,7 +53,7 @@ ROWS = [
   ("projected rows get nominal type", G+"ivar_types.rb", "      return false if node.is_a?(Prism::CallNode) && %i[select reselect find_by_sql].include?(node.name)\n", "", 1),
   ("ivar dependency becomes a contract", G+"ivar_types.rb", "node.is_a?(Prism::InstanceVariableReadNode) || ", "", 1),
   ("editor retains stale ivar types", G+"compiler.rb", "      @ivar_flow = nil\n", "", 1),
-  ("private inferred type escapes", G+"ivar_types.rb", "usable = validate(found.values.uniq, dir, ignores, sites.keys.map(&:first).uniq)", "usable = found.values.uniq", 1),
+  ("private inferred type escapes", G+"type_probe.rb", "      usable = self.usable(found.values.uniq)", "      usable = found.values.uniq", 1),
   ("nested definitions executed", G+"ivar_flow.rb", "           Prism::DefNode, Prism::ClassNode, Prism::ModuleNode, Prism::LambdaNode, Prism::DefinedNode", "           Prism::ClassNode, Prism::ModuleNode, Prism::LambdaNode, Prism::DefinedNode", 1),
   ("singleton mistaken for instance method", G+"ivar_flow.rb", "node.is_a?(Prism::DefNode) && node.receiver.nil?", "node.is_a?(Prism::DefNode)", 1),
   ("inline indentation ignored", G+"inline_template.rb", "file: content.start_offset + written.bytesize - text.bytesize", "file: content.start_offset", 1),

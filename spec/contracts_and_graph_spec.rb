@@ -10,7 +10,7 @@ RSpec.describe ErbCheck::Contracts do
   it "reads strict locals, their types and the template's directives" do
     contracts = described_class.new(<<~ERB)
       <%# locals: (order:, compact: nil, **options) -%>
-      <%# locals_sig: sig { params(order: ::Order, compact: T.nilable(T::Boolean)) } %>
+      <%# locals_sig: sig { params(order: ::Order, compact: T.nilable(T::Boolean)).void } %>
       <%# typed: false %>
       <%= order.token %>
     ERB
@@ -21,6 +21,25 @@ RSpec.describe ErbCheck::Contracts do
     expect(contracts.typed_names).to eq(%w[order compact])
     expect(contracts.typed).to eq("false")
     expect(contracts.ignore_reason).to be_nil
+  end
+
+  it "reads locals_sig only as `sig { params(...).void }`, and names the line of any other form" do
+    standard = described_class.new("<%# locals: (order:) -%>\n<%# locals_sig: sig { params(order: ::Order).void } %>\n")
+    expect(standard.typed_names).to eq(%w[order])
+    expect(standard.malformed_locals_sig_line).to be_nil
+
+    ["order: ::Order", "sig { params(order: ::Order) }"].each do |written|
+      contracts = described_class.new("<%# locals: (order:) -%>\n<%# locals_sig: #{written} %>\n")
+      expect(contracts.locals_sig).to be_nil
+      expect(contracts.typed_names).to eq([])
+      expect(contracts.malformed_locals_sig_line).to eq(2)
+    end
+  end
+
+  it "refuses a config contract whose locals_sig isn't `sig { params(...).void }`" do
+    contract = ->(sig) { { "contracts" => { "app/views/a/_b.html.erb" => { "locals" => "x:", "locals_sig" => sig } } } }
+    expect { ErbCheck::Config.new("/app", contract.call("x: Integer")) }.to raise_error(ArgumentError, %r{app/views/a/_b})
+    expect { ErbCheck::Config.new("/app", contract.call("sig { params(x: Integer).void }")) }.not_to raise_error
   end
 
   it "skips a template only with the ignore directive, keeping its reason" do

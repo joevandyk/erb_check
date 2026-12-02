@@ -99,6 +99,10 @@ module ErbCheck
         @skipped[template.path] = reason
         return []
       end
+      if (line = contracts.malformed_locals_sig_line)
+        @findings << Finding.new(path: template.path, line:, column: 0, code: "ERB1003",
+                                 message: "Write locals_sig as `sig { params(name: Type, ...).void }`")
+      end
 
       if (component = @components[template.path])
         return [program(template, source, contracts, context: nil, controllers: [], locals: nil, receiver: component)].compact

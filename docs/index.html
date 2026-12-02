@@ -183,7 +183,7 @@ footer .wrap { display: flex; justify-content: space-between; flex-wrap: wrap; g
     <div>
       <p class="kicker">Sorbet + Herb + Rails</p>
       <h1>Typed Rails, <em>templates</em> included.</h1>
-      <p class="lede">Sorbet checks your Ruby files but not the Ruby inside your ERB. erb_check closes that gap. It checks every template as the view its controllers actually render, with your models, helpers and routes typed, and reports each error at the template's own line and column. It runs in CI and in your editor.</p>
+      <p class="lede">erb_check type-checks the Ruby in your ERB templates with Sorbet. It checks every template as the view its controllers actually render, with your models, helpers and routes typed, and reports each error at the template's own line and column. It runs in CI and in your editor.</p>
       <div class="install">
         <div class="cmd"><span>bundle add erb_check --group=development,test --require=false</span><button class="btn copy" data-copy="bundle add erb_check --group=development,test --require=false">Copy</button></div>
         <a class="btn" href="https://github.com/joevandyk/erb_check#readme">Read the docs</a>
@@ -204,7 +204,7 @@ posts/show.html.erb:7:16: Method `time_ago_in_word` does not exist on `the templ
 <section id="stack">
   <div class="wrap">
     <h2>A Rails app you can type end to end</h2>
-    <p class="intro">Models, controllers and helpers have been checkable for years. Templates were the gap, and in most apps they're where the most untested Ruby lives. Three tools now cover the whole request.</p>
+    <p class="intro">Sorbet has checked models, controllers and helpers for years. In most apps the templates hold the most untested Ruby, and three tools now cover them too.</p>
     <div class="stack">
       <div>
         <h3>Sorbet + Tapioca</h3>
@@ -213,7 +213,7 @@ posts/show.html.erb:7:16: Method `time_ago_in_word` does not exist on `the templ
       </div>
       <div>
         <h3>Herb</h3>
-        <p>A real parser for HTML with ERB in it. The upcoming Rails 8.2 compiles HTML templates with it by default. When your app compiles with Herb, erb_check compiles with Herb too, so it checks the Ruby your app runs. <code>herb-lint</code> checks the HTML.</p>
+        <p>A real parser for HTML with ERB in it, and the default compiler for HTML templates in Rails 8.2, on Rails main now. erb_check reads every template with it, and where your app compiles with Rails' Herb handler, erb_check compiles with it too. <code>herb-lint</code> checks the HTML.</p>
         <p><a href="https://herb-tools.dev">herb-tools.dev</a> · <a href="https://reactionview.dev">ReActionView</a></p>
       </div>
       <div>
@@ -313,14 +313,14 @@ posts/show.html.erb:7:16: Method `time_ago_in_word` does not exist on `the templ
 </article>
 
     </div>
-    <p class="note">Fixed, the same app reports <code>0 template errors</code>. Sorbet checks calls on what it can type: helpers, routes, constants, typed locals, controller instance variables whose type the action proves, and chains from those. A local without a <code>locals_sig</code> is <code>T.untyped</code>, so calls on it go unchecked until you type it.</p>
+    <p class="note">Fixed, the same app reports <code>0 template errors</code>. Sorbet checks calls on what it can type: helpers, routes, constants, typed locals, controller instance variables whose type the action proves, and chains from those. Give a local a <code>locals_sig</code> to check the calls on it.</p>
   </div>
 </section>
 
 <section id="how">
   <div class="wrap">
     <h2>How it works</h2>
-    <p class="intro">Nothing changes in Sorbet, and erb_check doesn't boot Rails to compile templates. It reads one snapshot of your app and your source.</p>
+    <p class="intro">erb_check boots your app once to take a snapshot, then compiles every template from that snapshot and your source.</p>
     <div class="steps">
       <div><h3>Snapshot</h3><p>Boots the app once and records each controller's helpers, <code>helper_method</code>s, layout, callbacks and routes, plus your components and their slots.</p></div>
       <div><h3>Render graph</h3><p>Follows every literal <code>render</code> the way Rails resolves it, so a partial two controllers render is checked as both.</p></div>
@@ -360,7 +360,7 @@ bundle exec erb_check check
 <pre class="block"><code>bundle exec tapioca dsl
 bundle exec erb_check snapshot
 bundle exec erb_check check</code></pre>
-        <p>Each run also hands Sorbet a file with a deliberate error and fails if Sorbet doesn't report it. A misconfiguration that leaves your templates unchecked can't pass.</p>
+        <p>Each run also plants a deliberate error and requires Sorbet to report it, so a misconfigured run fails.</p>
         <h3>In your editor</h3>
         <p><code>erb_check lsp</code> stands in front of Sorbet's language server. Point your editor's Ruby and ERB files at it, and templates get errors as you type, plus hover, go to definition and completion. Neovim:</p>
 <pre class="block"><code>vim.lsp.config("erb_check", {
@@ -381,12 +381,12 @@ vim.lsp.enable("erb_check")</code></pre>
 <section id="migrate">
   <div class="wrap">
     <h2>Migrating an existing app</h2>
-    <p class="intro">You don't fix everything on day one. Record today's errors, fail CI on new ones, and type the templates you touch.</p>
+    <p class="intro">Record today's errors, fail CI on new ones, and type the templates you touch.</p>
     <ol class="migrate">
-      <li><h3>Get Sorbet running on your Ruby</h3><p>Run <code>tapioca init</code> and <code>tapioca dsl</code>, then get <code>srb tc</code> passing. Files can start at <code># typed: false</code>. Templates are checked at <code>typed: true</code> regardless.</p></li>
+      <li><h3>Get Sorbet running on your Ruby</h3><p>Run <code>tapioca init</code> and <code>tapioca dsl</code>, then get <code>srb tc</code> passing. Ruby files can start at <code># typed: false</code>; erb_check checks templates at <code>typed: true</code>.</p></li>
       <li><h3>See where you stand</h3><p>Run <code>erb_check snapshot</code>, then <code>erb_check check --all</code> for every template error and <code>erb_check report</code> for coverage: how many instance variable reads are typed, and which render calls erb_check couldn't follow.</p></li>
       <li><h3>Baseline, then gate CI</h3><p><code>erb_check baseline</code> writes today's errors to <code>.erbcheck-baseline.json</code>. Commit it and add <code>check</code> to CI. From then on only new errors fail the build.</p></li>
-      <li><h3>Make renders literal</h3><p><code>render @order</code> and <code>render partial: name</code> can't be followed. <code>render "orders/order", order: order</code> can, so the partial gets checked as the controllers that really render it.</p></li>
+      <li><h3>Make renders literal</h3><p>Write each render as <code>render "orders/order", order: order</code>. erb_check follows it to the partial and checks the partial as each controller that renders it.</p></li>
       <li><h3>Declare and type locals</h3><p>Add <code>locals:</code> and <code>locals_sig:</code> to partials as you touch them. This is where most real bugs turn up: a nil association, a nil timestamp, the wrong object passed in.</p></li>
       <li><h3>Burn down the baseline</h3><p>Fix each error the way you'd fix it in Ruby. Handle a nil that can happen, use <code>T.must</code> where it can't, and assign a repeated call to a local so Sorbet can narrow it. Re-run <code>baseline</code> as the list shrinks, until the file is empty.</p></li>
     </ol>
@@ -433,13 +433,14 @@ vim.lsp.enable("erb_check")</code></pre>
 <section id="limits">
   <div class="wrap">
     <h2>Limits</h2>
-    <p class="intro">What it can't check yet, so you know where to look.</p>
+    <p class="intro">Check these by hand for now.</p>
     <ul class="limits">
       <li>Calls on untyped locals and on instance variables whose type the action doesn't prove aren't checked. <code>erb_check report</code> shows how many are typed.</li>
       <li>Render targets that aren't literal (<code>render @post</code>, <code>render partial: name</code>) can't be followed. A partial only they reach is checked as its directory's controller, or as the controller you pin in <code>.erbcheck.yml</code>.</li>
       <li>Values passed from controllers, helpers and collection renders aren't checked against a partial's <code>locals_sig</code> yet.</li>
       <li>Sorbet doesn't narrow on <code>defined?(local)</code> or <code>respond_to?(:helper)</code>. Declare the local with a default instead.</li>
       <li>Sorbet doesn't narrow a repeated method call, such as <code>if @post.author</code> followed by <code>@post.author.name</code>. Assign it to a local once.</li>
+      <li>On Rails 7.1 to 8.1, ReActionView's <code>config.intercept_erb = true</code> switches <code>.html.erb</code> templates to Herb. erb_check still compiles those with Erubi, and it skips <code>.html.herb</code> files.</li>
       <li>The editor server reads the snapshot when it starts. Restart it after adding a controller, helper or component.</li>
     </ul>
   </div>

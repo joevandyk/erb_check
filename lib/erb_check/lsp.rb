@@ -151,6 +151,7 @@ module ErbCheck
       end
 
       while (message = @client.read)
+        @shut_down = true if message["method"] == "shutdown"
         @exiting = true if message["method"] == "exit"
         @lock.synchronize { from_client(message) }
         break if @exiting
@@ -158,7 +159,9 @@ module ErbCheck
       stdin.close
       wait.join(10) || Process.kill("TERM", wait.pid)
       reader.kill
-      @exiting && wait.value.success? ? 0 : 1
+      # The LSP spec's exit code: 0 when the editor shut down before exiting. Sorbet's own says something else;
+      # after `exit` it reports like `srb tc`, 100 when the workspace still has type errors.
+      @shut_down ? 0 : 1
     rescue ServerExited
       @log.puts "erb_check lsp: Sorbet exited"
       1

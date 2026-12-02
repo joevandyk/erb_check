@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `lsp` exits 0 after the editor shuts it down, instead of passing on Sorbet's 100 when the workspace has type
+  errors; `check` no longer prints an extra blank line on some runs.
 - `lsp` takes the snapshot before it starts when there is none, instead of refusing to start.
 - `check`, `baseline`, `compile` and `report` take the snapshot themselves when it's missing or stale, instead
   of warning. Stale now also covers the files a controller's ivar flow came from, which used to leave that

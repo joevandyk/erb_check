@@ -24,11 +24,11 @@ RSpec.describe ErbCheck::LSP do
   class Editor
     attr_reader :root
 
-    def initialize(root, config, log: StringIO.new)
+    def initialize(root, config, log: StringIO.new, **options)
       @root = root
       client_in, @to_proxy = IO.pipe
       @from_proxy, client_out = IO.pipe
-      @proxy = Thread.new { ErbCheck::LSP.new(config, input: client_in, output: client_out, log:).run }
+      @proxy = Thread.new { ErbCheck::LSP.new(config, input: client_in, output: client_out, log:, **options).run }
       @transport = ErbCheck::LSP::Transport.new(@from_proxy, @to_proxy)
       @inbox = Queue.new
       Thread.new { while (m = @transport.read) do @inbox << m end }
@@ -97,6 +97,72 @@ RSpec.describe ErbCheck::LSP do
                                               "contentChanges" => [{ "text" => source.sub("Widget.new", "Object.new") }])
       expect(editor.diagnostics_for(template, &:empty?)).to eq([])
       expect(editor.finish).to eq(0)
+    end
+  end
+
+  describe "refreshing the snapshot" do
+    controller = "app/controllers/widgets_controller.rb"
+    template = "app/views/widgets/show.html.erb"
+    plain = "# typed: true\nclass WidgetsController < ActionController::Base\n  def show; end\nend\n"
+    greeting = plain.sub("  def show; end\n", "  def show; end\n  helper_method def greeting = \"hi\"\n")
+
+    # Stands in for `erb_check snapshot`: counts its runs and installs next_snapshot.json, failing when there is none.
+    stand_in = [RbConfig.ruby, "-e", "File.write('runs.log', 'run', mode: 'a'); " \
+                                     "File.write('sorbet/erb_check/snapshot.json', File.read('next_snapshot.json'))"]
+
+    def start(root, command)
+      config = ErbCheck::Config.new(root, { "roots" => %w[app/views], "route_helper_modules" => [],
+                                            "sorbet" => [sorbet_binary, "--no-config", "--silence-dev-message", "--dir", "."] })
+      data = snapshot(controllers: [{ name: "WidgetsController", path: "widgets", actions: %w[show] }])
+      FileUtils.mkdir_p(config.output_path)
+      File.write(config.output_path("snapshot.json"), JSON.generate(data.merge("sources" => config.snapshot_sources)))
+      editor = Editor.new(root, config, snapshot_command: command)
+      capabilities = editor.request("initialize", "processId" => nil, "rootUri" => "file://#{root}", "capabilities" => {})["capabilities"]
+      editor.notify("initialized", {})
+      [editor, config, capabilities]
+    end
+
+    def save(editor, path) = editor.notify("textDocument/didSave", "textDocument" => { "uri" => editor.uri(path) })
+
+    it "re-runs it in the background when a file it reads is saved, and checks the templates against the new one" do
+      with_app("stubs.rbi" => STUBS_RBI, controller => plain, template => "<p><%= greeting.upcase.nope %></p>\n") do |root|
+        editor, config, capabilities = start(root, stand_in)
+        expect(capabilities["textDocumentSync"]).to include("change" => 1, "save" => true)
+        expect(editor.diagnostics_for(template, &:any?).map { |d| d["message"] }).to all(include("`greeting` does not exist"))
+
+        File.write(File.join(root, controller), greeting)
+        data = snapshot(controllers: [{ name: "WidgetsController", path: "widgets", actions: %w[show],
+                                        helper_methods: [%w[greeting String]] }])
+        File.write(File.join(root, "next_snapshot.json"), JSON.generate(data.merge("sources" => config.snapshot_sources)))
+        save(editor, controller)
+        save(editor, controller)
+
+        refreshed = editor.diagnostics_for(template) { |d| d.any? { |x| x["message"].include?("`nope`") } }
+        expect(refreshed.map { |d| d["message"] }).to eq(["Method `nope` does not exist on `String`"])
+        save(editor, template)
+        editor.finish
+        expect(File.read(File.join(root, "runs.log"))).to eq("run")
+      end
+    end
+
+    it "keeps the old snapshot and tells the editor when the new one fails" do
+      with_app("stubs.rbi" => STUBS_RBI, controller => plain, template => "<p><%= greeting %></p>\n") do |root|
+        editor, = start(root, [*stand_in.first(2), "warn 'boot failed: NameError'; exit 1"])
+        expect(editor.diagnostics_for(template, &:any?)).not_to be_empty
+
+        File.write(File.join(root, controller), greeting)
+        save(editor, controller)
+        message = editor.wait_for { |m| m["method"] == "window/showMessage" }["params"]
+        expect(message["type"]).to eq(1)
+        expect(message["message"]).to include("boot failed: NameError")
+
+        # Still serving, from the old snapshot: an edit is checked, and `greeting` is still unknown.
+        editor.notify("textDocument/didOpen", "textDocument" => { "uri" => editor.uri(template), "languageId" => "erb", "version" => 1,
+                                                                  "text" => "<p>  <%= greeting %></p>\n" })
+        moved = editor.diagnostics_for(template) { |d| d.any? { |x| x.dig("range", "start", "character") == 9 } }
+        expect(moved.map { |d| d["message"] }).to all(include("`greeting` does not exist"))
+        editor.finish
+      end
     end
   end
 

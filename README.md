@@ -169,8 +169,10 @@ python3 script/mutate.py      # breaks one rule at a time; every row must make a
    The engines record every Ruby fragment they copy, and erb_check finds each in the
    template's Ruby (whole tokens only), so every copied byte maps back exactly.
 5. **Diagnostics.** Sorbet's output is mapped through those maps. The same error in several contexts is
-   reported once, naming them. An error in code erb_check generated is reported as erb_check's failure,
-   and the baseline never hides one.
+   reported once, naming them; one found in only some of a template's contexts also names the controllers
+   without it, as in `(checked as PostsController; no error as Admin::PostsController)`. Errors print
+   sorted by file, line and column, the same on every run. An error in code erb_check generated is
+   reported as erb_check's failure, and the baseline never hides one.
 
 ## Limits
 

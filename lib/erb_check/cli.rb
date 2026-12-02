@@ -119,7 +119,7 @@ module ErbCheck
         Diagnostics::Diagnostic.new(path: f.path, line: f.line, column: nil, code: f.code, message: f.message,
                                     detail: "", contexts: [], template: !@compiler.template(f.path).nil?)
       end
-      parsed + findings
+      Diagnostics.sort(parsed + findings)
     end
 
     # Sorbet over the app with the generated files named explicitly, so sorbet/config can ignore their directory

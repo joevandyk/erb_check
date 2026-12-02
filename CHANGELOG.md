@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 (2026-12-02)
 
 - `erb_check suggest-sigs [--write] [paths]` suggests a `locals_sig` for each template that declares strict
   locals without one, from the types Sorbet gives the values its callers pass, and with `--write` inserts it.

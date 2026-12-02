@@ -52,6 +52,7 @@ ROWS = [
   ("stale snapshot kept", G+"snapshot_runner.rb", "changed since it was taken\" if changed.any?", "changed since it was taken\" if false", 1),
   ("ivar flow sources not watched", G+"snapshot_runner.rb", '.filter_map { |c| c.dig("ivar_flow", "sources") }', ".filter_map { nil }", 1),
   ("snapshot retaken every run", G+"cli.rb", "      reason = runner.reason or return true\n", "      reason = runner.reason || \"forced\"\n", 1),
+  ("editor refuses without a snapshot", G+"lsp.rb", "          @snapshot.run\n", "          return 1\n", 1),
   ("failed snapshot ignored", G+"snapshot_runner.rb", '      raise Error, "`erb_check snapshot` failed: #{output}" unless status.success?\n', "", 1),
 ]
 only = sys.argv[1:]

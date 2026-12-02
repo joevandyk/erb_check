@@ -145,6 +145,31 @@ RSpec.describe ErbCheck::LSP do
       end
     end
 
+    it "takes one before starting when there is none, and fails with its output when it can't" do
+      with_app("stubs.rbi" => STUBS_RBI, controller => greeting, template => "<p><%= greeting.nope %></p>\n") do |root|
+        config = ErbCheck::Config.new(root, { "roots" => %w[app/views], "route_helper_modules" => [],
+                                              "sorbet" => [sorbet_binary, "--no-config", "--silence-dev-message", "--dir", "."] })
+        FileUtils.mkdir_p(config.output_path)
+        log = StringIO.new
+        status = ErbCheck::LSP.new(config, input: StringIO.new, output: StringIO.new, log:,
+                                           snapshot_command: [*stand_in.first(2), "warn 'boot failed: NameError'; exit 1"]).run
+        expect(status).to eq(1)
+        expect(log.string).to include("taking one", "`erb_check snapshot` failed: boot failed: NameError")
+
+        data = snapshot(controllers: [{ name: "WidgetsController", path: "widgets", actions: %w[show],
+                                        helper_methods: [%w[greeting String]] }])
+        File.write(File.join(root, "next_snapshot.json"), JSON.generate(data.merge("sources" => config.snapshot_sources)))
+        log = StringIO.new
+        editor = Editor.new(root, config, log:, snapshot_command: stand_in)
+        editor.request("initialize", "processId" => nil, "rootUri" => "file://#{root}", "capabilities" => {})
+        editor.notify("initialized", {})
+        expect(editor.diagnostics_for(template, &:any?).map { |d| d["message"] }).to eq(["Method `nope` does not exist on `String`"])
+        editor.finish
+        expect(log.string).to include("erb_check lsp: no snapshot at sorbet/erb_check/snapshot.json; taking one, which boots the app.")
+        expect(File.read(File.join(root, "runs.log"))).to eq("run")
+      end
+    end
+
     it "keeps the old snapshot and tells the editor when the new one fails" do
       with_app("stubs.rbi" => STUBS_RBI, controller => plain, template => "<p><%= greeting %></p>\n") do |root|
         editor, = start(root, [*stand_in.first(2), "warn 'boot failed: NameError'; exit 1"])

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `lsp` takes the snapshot before it starts when there is none, instead of refusing to start.
 - `check`, `baseline`, `compile` and `report` take the snapshot themselves when it's missing or stale, instead
   of warning. Stale now also covers the files a controller's ivar flow came from, which used to leave that
   controller's ivars untyped without a word.

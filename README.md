@@ -105,7 +105,8 @@ and doesn't boot the app again.
 `erb_check lsp` runs Sorbet's language server and stands in front of it, so point your editor's Ruby
 *and* ERB files at it in place of `srb tc --lsp`. Ruby files behave exactly as under Sorbet. In a template
 you get Sorbet's errors as you type, before you save, plus hover, go to definition, references and
-completion on the template's Ruby. It needs a snapshot (`erb_check snapshot`) to start. When you save a
+completion on the template's Ruby. Without a snapshot it takes one before it starts, which boots the app
+once. When you save a
 controller, helper, mailer, component or routes file, or a file a controller's callbacks came from (or one
 changed while the server was stopped), it
 re-runs `erb_check snapshot` in the background and re-checks your templates against it, so a new helper or

@@ -117,7 +117,7 @@ module ErbCheck
       end
       findings = @compiler.findings.map do |f|
         Diagnostics::Diagnostic.new(path: f.path, line: f.line, column: nil, code: f.code, message: f.message,
-                                    detail: "", contexts: [])
+                                    detail: "", contexts: [], template: !@compiler.template(f.path).nil?)
       end
       parsed + findings
     end

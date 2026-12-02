@@ -7,10 +7,10 @@ module ErbCheck
   # touches no copied template code is erb_check's own fault and is reported as a compiler failure. The same
   # error found in several contexts of one template is reported once, naming the contexts.
   class Diagnostics
-    Diagnostic = Data.define(:path, :line, :column, :code, :message, :detail, :contexts) do
-      def template?
-        !path.end_with?(".rb", ".rbi")
-      end
+    # `template` is whether the error is in a template, which a baseline can cover, rather than in Ruby. An
+    # inline component template's errors are in a .rb file.
+    Diagnostic = Data.define(:path, :line, :column, :code, :message, :detail, :contexts, :template) do
+      def template? = template
 
       def to_s
         location = column ? "#{path}:#{line}:#{column + 1}" : "#{path}:#{line}"
@@ -61,7 +61,7 @@ module ErbCheck
       columns = caret_columns(block[:lines])
       message = normalize(header[:message])
       detail = generated?(path) ? normalize(map_detail(block[:lines])) : block[:lines].map { |l| without_dot(l) }.join("\n")
-      return Diagnostic.new(path:, line:, column: nil, code: header[:code], message:, detail:, contexts: []) unless generated?(path)
+      return Diagnostic.new(path:, line:, column: nil, code: header[:code], message:, detail:, contexts: [], template: false) unless generated?(path)
 
       unit = @units[path]
       template = map_for(path)
@@ -70,11 +70,11 @@ module ErbCheck
       unless position
         return Diagnostic.new(path: unit ? unit["template"] : template.template_path, line: 1, column: nil, code: COMPILER_FAILURE,
                               message: "erb_check generated code Sorbet rejected (#{path}:#{line}): #{message}",
-                              detail: "", contexts: [])
+                              detail: "", contexts: [], template: true)
       end
 
       Diagnostic.new(path: template.template_path, line: position.line, column: position.column, code: header[:code],
-                     message:, detail:, contexts: unit ? unit["controllers"] : [])
+                     message:, detail:, contexts: unit ? unit["controllers"] : [], template: true)
     end
 
     # The column range of the first caret line, relative to the source line Sorbet printed above it.

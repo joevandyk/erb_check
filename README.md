@@ -27,7 +27,18 @@ app/controllers/orders_controller.rb:40: Renders app/views/orders/_card.html.erb
 - **Partials without strict locals** get the locals their literal callers pass. A partial no literal call
   reaches gets the locals an object or collection render would give it (`post`, `post_counter` and
   `post_iteration` in `_post`), untyped.
-- **ViewComponent templates** run inside their component class, with its slot methods declared.
+- **ViewComponent templates** run inside their component class, with its slot methods declared. That includes
+  a template written in the class with `erb_template` (ViewComponent 3.3 and later), whose errors are reported
+  at their line and column in the `.rb` file. Sorbet doesn't see ViewComponent's `*_template` methods, which
+  it defines with `method_missing`, so declare `erb_template` in a shim:
+
+  ```ruby
+  # sorbet/rbi/shims/view_component.rbi
+  class ViewComponent::Base
+    sig { params(source: String).void }
+    def self.erb_template(source); end
+  end
+  ```
 - **Controller instance variables** get Sorbet's types when supported assignments and the effective
   callback chain establish them before rendering. Inherited actions, callback order and filters, skips,
   early responses and literal renders participate. Different types reaching one template form a union;
@@ -174,3 +185,6 @@ python3 script/mutate.py      # breaks one rule at a time; every row must make a
   `contexts`. A partial that also has a literal caller gets only the locals literal callers pass.
 - In the editor, who renders a template comes from the files on disk when the server started; a render
   call added since is picked up on restart.
+- Inline component templates are checked by `check`, not as you type in the editor. Only `erb_template` is
+  read, and only a string literal or a heredoc that doesn't interpolate or use escapes: those leave the
+  template's bytes as written in the file, so every error maps back to it.

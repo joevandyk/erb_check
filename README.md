@@ -73,7 +73,6 @@ bundle install
 bundle exec tapioca init         # sorbet/config, and RBIs for your gems
 bundle exec tapioca dsl          # RBIs for your models, routes and helpers
 echo "--ignore=sorbet/erb_check/" >> sorbet/config
-bundle exec erb_check snapshot
 bundle exec erb_check check
 ```
 
@@ -83,16 +82,23 @@ against generated class names. `check` also adds a file with a deliberate error 
 fails if Sorbet doesn't report it, so a setup that leaves the templates unchecked can't pass.
 
 ```sh
-bundle exec erb_check snapshot   # boots the app once; `check` says when controllers, helpers or components changed since
 bundle exec erb_check check      # compiles templates, runs Sorbet, reports new template errors (--all: every one)
 bundle exec erb_check baseline   # records today's template errors, so `check` fails only on new ones
 bundle exec erb_check report     # what was checked, and the render calls erb_check couldn't follow
 bundle exec erb_check lsp        # language server for your editor (below)
+bundle exec erb_check snapshot   # boots the app and records its controllers, helpers and components
 ```
+
+`check`, `baseline`, `compile` and `report` take the snapshot first when there is none or a file it read has
+changed since: a controller, helper, mailer, component or routes file, or any file a controller's
+callbacks and actions came from. They print a line saying so, since it boots the app, and fail with the
+app's output if it doesn't boot. A current snapshot costs nothing.
 
 The generated code, snapshot and RBIs go to `sorbet/erb_check/`; add it to `.gitignore`. Commit
 `.erbcheck-baseline.json`. In CI, run `tapioca gem`, `tapioca dsl`, `erb_check snapshot` and then
-`erb_check check`, which exits non-zero on new template errors or any Sorbet error elsewhere.
+`erb_check check`, which exits non-zero on new template errors or any Sorbet error elsewhere. Running
+`snapshot` as its own step keeps a boot failure apart from template errors; `check` then finds it current
+and doesn't boot the app again.
 
 ## In your editor
 
@@ -100,7 +106,8 @@ The generated code, snapshot and RBIs go to `sorbet/erb_check/`; add it to `.git
 *and* ERB files at it in place of `srb tc --lsp`. Ruby files behave exactly as under Sorbet. In a template
 you get Sorbet's errors as you type, before you save, plus hover, go to definition, references and
 completion on the template's Ruby. It needs a snapshot (`erb_check snapshot`) to start. When you save a
-controller, helper, mailer, component or routes file (or one changed while the server was stopped), it
+controller, helper, mailer, component or routes file, or a file a controller's callbacks came from (or one
+changed while the server was stopped), it
 re-runs `erb_check snapshot` in the background and re-checks your templates against it, so a new helper or
 `helper_method` is known without a restart; saves made while that runs are picked up when it finishes. If
 the app fails to boot, the server keeps the last snapshot and shows the error. Neovim:
@@ -178,7 +185,6 @@ python3 script/mutate.py      # breaks one rule at a time; every row must make a
 
 - Calls on untyped locals and instance variables aren't checked; type locals with `locals_sig`.
   `report` shows ivar coverage, and `sorbet/erb_check/ivars.json` records each program's inferred types.
-  Refresh the snapshot after changing controller code; stale callback metadata cannot establish types.
 - Typed ivars expose existing Sorbet/RBI limitations too: repeated association guards don't narrow a
   subsequent method call, and an RBI may declare a persisted association nullable. These diagnostics
   remain visible; erb_check doesn't strengthen application contracts or suppress them.

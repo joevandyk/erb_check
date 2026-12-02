@@ -17,7 +17,7 @@ ROWS = [
   ("nested emissions recorded", G+"backends.rb", "          return super(*args, **kwargs, &block) if @recording\n", "", 1),
   ("Herb mask for Erubi", G+"backends.rb", "ruby: herb ? herb_ruby(source) : erubi_ruby(source)", "ruby: herb_ruby(source)", 1),
   ("strict locals dropped", G+"compiler.rb", "      if span\n        unless span.text.strip.empty?", "      if false\n        unless span.text.strip.empty?", 1),
-  ("callers' locals ignored", G+"compiler.rb", "          sets.map { |set| [context, controllers, set.grep(LOCAL_NAME) - KEYWORDS] }", "          [[context, controllers, []]]", 1),
+  ("callers' locals ignored", G+"compiler.rb", "          sets = context_usages.map(&:locals).compact.uniq\n", "          sets = []\n", 1),
   ("editor columns as bytes", G+"lsp.rb", '(@lines[line] || "").byteslice(0, bytes).scrub.each_char.sum { |char| char.ord > 0xFFFF ? 2 : 1 }', "bytes", 1),
   ("editor text ignored", G+"lsp.rb", 'when "textDocument/didOpen" then sync(path, message.dig("params", "textDocument", "text")) if path', 'when "textDocument/didOpen" then nil', 1),
   ("untyped locals checked", G+"compiler.rb", "        next unless typed_locals(callee).include?(name)\n", "", 1),
@@ -48,7 +48,11 @@ ROWS = [
   ("contexts in Sorbet's order", G+"diagnostics.rb", "same.flat_map(&:contexts).uniq.sort", "same.flat_map(&:contexts).uniq", 1),
   ("findings after Sorbet's errors", G+"cli.rb", "      Diagnostics.sort(parsed + findings)", "      parsed + findings", 1),
   ("clean contexts not named", G+"diagnostics.rb", "unaffected = contexts.empty? ? [] : @controllers[same.first.path].sort - contexts", "unaffected = []", 1),
-  ("inline template in the editor", G+"lsp.rb", "@compiler.programs_by_template.partition { |path, _| @compiler.inline?(path) }", "@compiler.programs_by_template.partition { |path, _| false }", 1),
+  ("inline template in the editor", G+"lsp.rb", "compiler.programs_by_template.partition { |path, _| compiler.inline?(path) }", "compiler.programs_by_template.partition { |path, _| false }", 1),
+  ("stale snapshot kept", G+"snapshot_runner.rb", "changed since it was taken\" if changed.any?", "changed since it was taken\" if false", 1),
+  ("ivar flow sources not watched", G+"snapshot_runner.rb", '.filter_map { |c| c.dig("ivar_flow", "sources") }', ".filter_map { nil }", 1),
+  ("snapshot retaken every run", G+"cli.rb", "      reason = runner.reason or return true\n", "      reason = runner.reason || \"forced\"\n", 1),
+  ("failed snapshot ignored", G+"snapshot_runner.rb", '      raise Error, "`erb_check snapshot` failed: #{output}" unless status.success?\n', "", 1),
 ]
 only = sys.argv[1:]
 missed = []

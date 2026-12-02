@@ -197,7 +197,7 @@ RSpec.describe "erb_check check" do
       expect(shown.join("\n")).not_to include("-a", "Replace with", "Autocorrect")
     end
     finding = ErbCheck::Diagnostics::Diagnostic.new(path: "a.html.erb", line: 1, column: nil, code: "ERB1001", message: "m",
-                                                     detail: "", contexts: [])
+                                                     detail: "", contexts: [], template: true)
     expect(finding.to_s).to eq("a.html.erb:1: m [ERB1001]")
   end
 
@@ -219,6 +219,77 @@ RSpec.describe "erb_check check" do
       program = File.read(Dir.glob(File.join(root, "sorbet/erb_check/generated/**/_teaser.html.herb.*.rb")).first)
       expect(program).to include("append=(widget.nmae)")
       expect(program).not_to include("( widget.nmae )")
+    end
+  end
+
+  describe "a component's inline erb_template" do
+    INLINE = {
+      "stubs_view_component.rbi" => <<~RBI,
+        # typed: true
+        module ViewComponent; class Base; def self.erb_template(source); end; end; end
+      RBI
+      # The squiggly heredoc strips six spaces from each line, more from none, and keeps the extra indentation.
+      "app/components/admin/notice_component.rb" => <<~RUBY,
+        # typed: true
+        module Admin
+          class NoticeComponent < ViewComponent::Base
+            extend T::Sig
+
+            sig { returns(String) }
+            def title = "Notice"
+
+            erb_template <<~ERB
+              <h1><%= title.upcase %></h1>
+              <% if title %>
+                <p><%= title.upcsae %></p>
+
+              <% end %>
+            ERB
+          end
+        end
+      RUBY
+      "app/components/plain_component.rb" => <<~RUBY,
+        # typed: true
+        class PlainComponent < ViewComponent::Base
+          erb_template "<p><%= TITLE.size %></p> <p><%= TITLE.szie %></p>"
+          TITLE = "Plain"
+        end
+      RUBY
+      "app/components/interpolated_component.rb" => <<~'RUBY',
+        # typed: true
+        class InterpolatedComponent < ViewComponent::Base
+          erb_template <<~ERB
+            <p class="#{name}"><%= nmae %></p>
+          ERB
+        end
+      RUBY
+    }.freeze
+
+    def inline_snapshot
+      components = %w[Admin::NoticeComponent PlainComponent InterpolatedComponent].map do |name|
+        file = "app/components/#{name.gsub('::', '/').gsub(/(?<=[a-z])(?=[A-Z])/, '_').downcase}.rb"
+        { "name" => name, "file" => file, "templates" => [], "slot_methods" => [] }
+      end
+      app_snapshot.merge("components" => app_snapshot["components"] + components)
+    end
+
+    it "reports its errors at their line and column in the .rb file, and not their correct twins" do
+      app = files.merge(INLINE)
+      with_app(app) do |root|
+        diagnostics, findings, compiler, output = check(root, inline_snapshot)
+        inline = diagnostics.select { |d| d.path.end_with?("_component.rb") }
+        lines = inline.map { |d| "#{d.path}:#{d.line}:#{d.column&.+(1)} #{d.message}" }
+        puts lines if ENV["SHOW"]
+
+        expect(lines).to contain_exactly(
+          "#{at(app, 'app/components/admin/notice_component.rb', 12, 'upcsae')} Method `upcsae` does not exist on `String`",
+          "#{at(app, 'app/components/plain_component.rb', 3, 'szie')} Method `szie` does not exist on `String`",
+        ), output
+        expect(inline).to all(be_template)
+        expect(compiler.units.map(&:template)).to include("app/components/admin/notice_component.rb", "app/components/plain_component.rb")
+        expect(findings).to include("app/components/interpolated_component.rb:3: erb_check couldn't compile this template: " \
+                                    "its heredoc interpolates or has escapes, so erb_check can't map it back to the file [ERB0001]")
+      end
     end
   end
 

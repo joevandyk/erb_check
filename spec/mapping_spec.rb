@@ -55,6 +55,19 @@ RSpec.describe "Mapping generated Ruby back to the template" do
         expect(source.b.byteslice(ErbCheck::SourceMap::LineIndex.new(source).offset(position), 12)).to eq("dessert.name")
       end
 
+      it "maps an inline template's Ruby that spans lines to the .rb file, past each line's stripped indentation" do
+        file = "class C\n  erb_template <<~ERB\n    <% [1,\n        2].each do |n| %>\n      <%= n.succ %>\n    <% end %>\n  ERB\nend\n"
+        inline = ErbCheck::InlineTemplate.find(file, "C")
+        expect(inline.source).to eq("<% [1,\n    2].each do |n| %>\n  <%= n.succ %>\n<% end %>\n")
+
+        result = ErbCheck::Backends.compile(inline.source, format: "html", herb_formats: herb ? ["html"] : [], filename: "c.rb")
+        writer = ErbCheck::MappedWriter.new(inline.source).engine_output(result)
+        map = writer.source_map(template_path: "c.rb", generated_path: "g", inline:)
+        copied = map.segments.map { |s| [file.byteslice(s.template, s.length), writer.source.byteslice(s.generated, s.length)] }
+        expect(copied.map(&:first)).to eq(["[1,\n", "    2].each do |n|", "n.succ", "end"])
+        expect(copied.map(&:first)).to eq(copied.map(&:last))
+      end
+
       it "round-trips every copied byte" do
         source = "<% rows.each do |row| %>\n  <tr><%= row.name %></tr>\n<% end %>\n<%= render 'x', a: 1 %>\n"
         program, map = compile(source, herb:)

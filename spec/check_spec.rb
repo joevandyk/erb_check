@@ -83,7 +83,7 @@ RSpec.describe "erb_check check" do
       ERB
       "app/views/widgets/_card.html.erb" => <<~ERB,
         <%# locals: (widget:, compact: false) -%>
-        <%# locals_sig: widget: Widget, compact: T::Boolean %>
+        <%# locals_sig: sig { params(widget: Widget, compact: T::Boolean).void } %>
         <p class="<%= compact ? 'small' : 'big' %>"><%= widget.count.succ %></p>
         <%= widget.misspelled %>
       ERB
@@ -204,7 +204,7 @@ RSpec.describe "erb_check check" do
   it "checks a .herb template, compiled with Herb, in an app whose ERB compiles with Erubi" do
     app = files.merge("app/views/widgets/_teaser.html.herb" => <<~ERB)
       <%# locals: (widget:) -%>
-      <%# locals_sig: widget: ::Widget %>
+      <%# locals_sig: sig { params(widget: ::Widget).void } %>
       <p><%= widget.nmae %></p>
       <p><%= widget.count %></p>
     ERB
@@ -219,6 +219,19 @@ RSpec.describe "erb_check check" do
       program = File.read(Dir.glob(File.join(root, "sorbet/erb_check/generated/**/_teaser.html.herb.*.rb")).first)
       expect(program).to include("append=(widget.nmae)")
       expect(program).not_to include("( widget.nmae )")
+    end
+  end
+
+  it "reports a locals_sig written other than as `sig { params(...).void }` at its line" do
+    app = files.merge("app/views/widgets/_old.html.erb" => <<~ERB)
+      <%# locals: (widget:) -%>
+      <%# locals_sig: widget: ::Widget %>
+      <%= widget.nmae %>
+    ERB
+    with_app(app) do |root|
+      diagnostics, findings, = check(root, app_snapshot)
+      expect(findings).to include("app/views/widgets/_old.html.erb:2: Write locals_sig as `sig { params(name: Type, ...).void }` [ERB1003]")
+      expect(diagnostics.map(&:path)).not_to include("app/views/widgets/_old.html.erb")
     end
   end
 

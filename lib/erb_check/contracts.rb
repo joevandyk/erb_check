@@ -7,7 +7,7 @@ module ErbCheck
   # What a template says about its inputs and checking, read from its comments:
   #
   #   <%# locals: (order:, compact: nil) -%>                      Rails strict locals
-  #   <%# locals_sig: order: ::Order, compact: T::Boolean %>      their types (or `sig { params(...) }`)
+  #   <%# locals_sig: sig { params(order: ::Order, compact: T::Boolean).void } %>   their types
   #   <%# typed: false %>                                         this template's Sorbet strictness
   #   <%# erb_check: ignore -- why %>                             skip it, with a reason
   #
@@ -18,8 +18,10 @@ module ErbCheck
     # declaration across lines; earlier versions read one line.
     STRICT_LOCALS = ::ActionView::Template::STRICT_LOCALS_REGEX
     LOCALS_SIG = /<%#\s+locals_sig:\s+(.*?)\s*-?%>/m
+    # The form sorbet_erb and sorbet_view read too.
+    SIG = /\Asig\s*\{\s*params\((.*)\)\.void\s*\}\z/m
     TYPED = /<%#\s+typed:\s+(ignore|false|true|strict)\s*-?%>/
-    IGNORE = /<%#\s+(?:erb_check|sorbet_view):\s+ignore\b(?:\s*--\s*(.*?))?\s*-?%>/m
+    IGNORE = /<%#\s+erb_check:\s+ignore\b(?:\s*--\s*(.*?))?\s*-?%>/m
 
     Span = Data.define(:offset, :text)
     Param = Data.define(:kind, :name, :default) # kind: :required, :optional, :rest
@@ -47,19 +49,21 @@ module ErbCheck
       node.parameters ? param_list(node.parameters) : []
     end
 
-    # The locals_sig parameter types, with their offset; accepts `name: Type, ...` or `sig { params(...) }`.
+    # The locals_sig parameter types, inside `sig { params(...).void }`, with their offset.
     def locals_sig
-      match = @source.match(LOCALS_SIG)
-      return Span.new(offset: nil, text: @external["locals_sig"].b) if !match && @external["locals_sig"]
-      return unless match
+      span = locals_sig_declaration
+      inner = span&.text&.match(SIG)
+      return unless inner
 
-      text = match[1]
-      offset = match.begin(1)
-      if (inner = text.match(/\Asig\s*\{\s*params\((.*)\)\s*\}\z/m))
-        offset += inner.begin(1)
-        text = inner[1]
-      end
-      Span.new(offset:, text:)
+      Span.new(offset: span.offset && (span.offset + inner.begin(1)), text: inner[1])
+    end
+
+    # The line of a locals_sig in the template written other than as `sig { params(...).void }`.
+    def malformed_locals_sig_line
+      span = locals_sig_declaration
+      return unless span&.offset && !span.text.match?(SIG)
+
+      @source.byteslice(0, span.offset).count("\n") + 1
     end
 
     # The names locals_sig types.
@@ -96,6 +100,13 @@ module ErbCheck
     end
 
     private
+
+    def locals_sig_declaration
+      match = @source.match(LOCALS_SIG)
+      return Span.new(offset: match.begin(1), text: match[1]) if match
+
+      Span.new(offset: nil, text: @external["locals_sig"].b) if @external["locals_sig"]
+    end
 
     def param_list(node)
       list = []

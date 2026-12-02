@@ -3,6 +3,7 @@
 require "digest"
 require "shellwords"
 require "yaml"
+require_relative "contracts"
 
 module ErbCheck
   # `.erbcheck.yml` in the app root. Every key is optional.
@@ -19,7 +20,7 @@ module ErbCheck
   #   sorbet: [bundle, exec, srb, tc]        how to run Sorbet
   #   baseline: .erbcheck-baseline.json
   #   contracts:                             locals for templates that don't declare them yet, by glob
-  #     "app/views/tasks/_detail.html.erb": { locals: "task:, compact: nil", locals_sig: "task: ::Task" }
+  #     "app/views/tasks/_detail.html.erb": { locals: "task:, compact: nil", locals_sig: "sig { params(task: ::Task).void }" }
   class Config
     DEFAULTS = {
       "roots" => %w[app/views app/components],
@@ -51,6 +52,11 @@ module ErbCheck
       @values = DEFAULTS.merge(values)
       @values["sorbet"] = Shellwords.split(@values["sorbet"]) if @values["sorbet"].is_a?(String)
       @values["output"] = @values["output"].chomp("/")
+      (@values["contracts"] || {}).each do |glob, contract|
+        next if !contract["locals_sig"] || contract["locals_sig"].match?(Contracts::SIG)
+
+        raise ArgumentError, ".erbcheck.yml: write the locals_sig for #{glob} as `sig { params(...).void }`"
+      end
     end
 
     DEFAULTS.each_key { |key| define_method(key) { @values[key] } }

@@ -20,8 +20,8 @@ app/controllers/orders_controller.rb:40: Renders app/views/orders/_card.html.erb
   erb_check follows your literal `render` calls the way Rails resolves them, so a partial rendered by
   two controllers is checked against both, and a helper only one of them has is an error in the other.
 - **Strict locals as keyword arguments.** `<%# locals: (order:, compact: false) -%>` becomes the
-  method's parameters. Add `<%# locals_sig: order: ::Order, compact: T::Boolean %>` and Sorbet checks
-  their types. A literal `render` that omits a required local, or passes one the template doesn't
+  method's parameters. Add `<%# locals_sig: sig { params(order: ::Order, compact: T::Boolean).void } %>`,
+  the form sorbet_erb and sorbet_view read too, and Sorbet checks their types (any other form is ERB1003). A literal `render` that omits a required local, or passes one the template doesn't
   declare, is reported at the call. When the call is in a template, each value it passes is checked
   against the partial's `locals_sig` where the value is written.
 - **Partials without strict locals** get the locals their literal callers pass. A partial no literal call
@@ -128,7 +128,7 @@ default_context: ApplicationController    # the controller a template nothing re
 contexts:                                  # templates rendered in ways erb_check can't follow
   "app/views/admin/_partner_nav.html.erb": PartnerController
 contracts:                                 # locals for templates that don't declare them yet
-  "app/views/tasks/_detail.html.erb": { locals: "task:, compact: nil", locals_sig: "task: ::Task" }
+  "app/views/tasks/_detail.html.erb": { locals: "task:, compact: nil", locals_sig: "sig { params(task: ::Task).void }" }
 render_wrappers:                           # app methods that render a template from a path and a hash
   - { class: Labels::Printer, method: render, path: path, locals: variables, root: app/lib/labels,
       controller: ApplicationController }

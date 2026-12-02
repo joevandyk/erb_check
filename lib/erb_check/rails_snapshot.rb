@@ -210,14 +210,14 @@ module ErbCheck
     end
 
     def original_method(method)
-      return method unless defined?(::T::Utils) && ::T::Utils.respond_to?(:signature_for_method)
+      return method unless defined?(::T::Utils)
 
       ::T::Utils.signature_for_method(method)&.method || method
     end
 
     # A sorbet-runtime signature as type strings, when the method has one.
     def signature(method)
-      return unless defined?(::T::Utils) && ::T::Utils.respond_to?(:signature_for_method)
+      return unless defined?(::T::Utils)
 
       sig = ::T::Utils.signature_for_method(method)
       return unless sig

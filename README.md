@@ -22,8 +22,10 @@ app/controllers/orders_controller.rb:40: Renders app/views/orders/_card.html.erb
 - **Strict locals as keyword arguments.** `<%# locals: (order:, compact: false) -%>` becomes the
   method's parameters. Add `<%# locals_sig: sig { params(order: ::Order, compact: T::Boolean).void } %>`,
   the form sorbet_erb and sorbet_view read too, and Sorbet checks their types (any other form is ERB1003). A literal `render` that omits a required local, or passes one the template doesn't
-  declare, is reported at the call. When the call is in a template, each value it passes is checked
-  against the partial's `locals_sig` where the value is written.
+  declare, is reported at the call. Each value it passes is checked against the partial's `locals_sig` where
+  the value is written: in a template as a Sorbet error there, in a controller or helper as ERB1004 at its line.
+  A collection render's collection is checked as `T::Enumerable` of the local's type. A helper's render is
+  followed for every controller whose views include the helper.
 - **Partials without strict locals** get the locals their literal callers pass. A partial no literal call
   reaches gets the locals an object or collection render would give it (`post`, `post_counter` and
   `post_iteration` in `_post`), untyped.
@@ -208,7 +210,8 @@ python3 script/mutate.py      # breaks one rule at a time; every row must make a
 - Typed ivars expose existing Sorbet/RBI limitations too: repeated association guards don't narrow a
   subsequent method call, and an RBI may declare a persisted association nullable. These diagnostics
   remain visible; erb_check doesn't strengthen application contracts or suppress them.
-- Values passed from controllers and helpers, and to collections, aren't checked against `locals_sig` yet.
+- A render in a module a controller includes (a concern), a model, a component or a `render_wrappers` method isn't
+  followed, so the values it passes aren't checked.
 - Sorbet doesn't narrow on `respond_to?(:helper)` or `defined?(local)`, so a guard written that way
   still reports the call. Declare the local with a default instead.
 - Render targets that aren't literal (`render @post`, `render partial: name`) can't be followed. A partial only

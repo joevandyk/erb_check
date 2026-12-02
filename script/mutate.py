@@ -76,7 +76,7 @@ ROWS = [
   ("nil caller not nilable", G+"suggest_sigs.rb", 'next nilable = true if type == "::NilClass"', 'next if type == "::NilClass"', 1),
   ("nil default not nilable", G+"suggest_sigs.rb", 'nilable = param.default == "nil"', "nilable = false", 1),
   ("disagreeing callers typed", G+"suggest_sigs.rb", "case by_type.size", "case [by_type.size, 1].min", 1),
-  ("untyped caller ignored", G+"suggest_sigs.rb", 'next notes << "#{param.name} left out: untyped at #{listed(untyped)}" if untyped.any?', "found = found.transform_values(&:compact).reject { |_, t| t.empty? } if untyped.any?", 1),
+  ("untyped caller ignored", G+"suggest_sigs.rb", 'next notes << "#{param.name} left out: no type at #{listed(untyped)}" if untyped.any?', "found = found.transform_values(&:compact).reject { |_, t| t.empty? } if untyped.any?", 1),
   ("callers' values not revealed", G+"compiler.rb", '          next [offset, length, "T.reveal_type("]', "          next", 1),
   ("Ruby callers ignored", G+"suggest_sigs.rb", "@compiler.graph.ruby_arguments.each", "[].each", 1),
   ("trim style ignored", G+"suggest_sigs.rb", 'trim = source[close - 1] == "-" ? "-" : ""', 'trim = ""', 1),

@@ -90,7 +90,7 @@ module ErbCheck
 
         found = passing.to_h { |c| [c, sites[[path, param.name]].select { |caller, _| caller == c }.map(&:last)] }
         untyped = found.select { |_, types| types.empty? || types.include?(nil) }.keys
-        next notes << "#{param.name} left out: untyped at #{listed(untyped)}" if untyped.any?
+        next notes << "#{param.name} left out: no type at #{listed(untyped)}" if untyped.any?
 
         nilable = param.default == "nil"
         by_type = Hash.new { |h, k| h[k] = [] }

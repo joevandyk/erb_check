@@ -88,7 +88,7 @@ RSpec.describe "erb_check suggest-sigs" do
         "app/views/widgets/_card.html.erb:1: <%# locals_sig: sig { params(widget: ::Widget, note: T.nilable(::String), " \
         "size: T.nilable(::Integer)).void } -%>",
         "app/views/widgets/_loose.html.erb:1: no locals_sig",
-        "  thing left out: untyped at app/controllers/widgets_controller.rb:8, app/views/widgets/show.html.erb:3",
+        "  thing left out: no type at app/controllers/widgets_controller.rb:8, app/views/widgets/show.html.erb:3",
         "app/views/widgets/_pair.html.erb:1:   <%# locals_sig: sig { params(left: ::Widget).void } %>",
         "  right left out: callers disagree: ::String at app/views/gadgets/show.html.erb:1, " \
         "::Integer at app/views/widgets/show.html.erb:2",
@@ -97,7 +97,7 @@ RSpec.describe "erb_check suggest-sigs" do
       ]), output
       # _typed has a locals_sig already.
       expect(output).to include("2 templates get a locals_sig; 2 with strict locals and no locals_sig get none")
-      expect(Dir.glob("sorbet/erb_check/suggest", base: root)).to be_empty
+      expect(Dir.glob("sorbet/erb_check/suggest*", base: root)).to be_empty
       expect(File.read(File.join(root, "app/views/widgets/_card.html.erb"))).not_to include("locals_sig")
     end
   end

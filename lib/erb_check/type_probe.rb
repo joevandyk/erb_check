@@ -78,7 +78,7 @@ module ErbCheck
       end
       types.each_with_index.filter_map { |type, index| type unless rejected.include?(index) }
     ensure
-      FileUtils.rm_f(file) if file
+      FileUtils.rm_rf(@dir)
     end
 
     # Widen literal types, and reject Sorbet's display-only syntax (shapes, tuples, attached classes,

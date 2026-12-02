@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- `erb_check suggest-sigs [--write] [paths]` suggests a `locals_sig` for each template that declares strict
+  locals without one, from the types Sorbet gives the values its callers pass, and with `--write` inserts it.
+  A `locals_sig` that types only some locals no longer fails with Sorbet's parameter-order error, and a template
+  passing a partial `locals: some_hash` no longer crashes the compile.
+
 ## 0.3.0 (2026-12-02)
 
 Upgrading: more ivars now have types, so `check` can report errors 0.2.0 couldn't see, mostly nil columns and

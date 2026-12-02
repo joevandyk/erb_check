@@ -88,6 +88,7 @@ bundle exec erb_check baseline   # records today's template errors, so `check` f
 bundle exec erb_check report     # what was checked, and the render calls erb_check couldn't follow
 bundle exec erb_check lsp        # language server for your editor (below)
 bundle exec erb_check snapshot   # boots the app and records its controllers, helpers and components
+bundle exec erb_check suggest-sigs [--write] [paths]   # a locals_sig for each template from its callers (below)
 ```
 
 `check`, `baseline`, `compile` and `report` take the snapshot first when there is none or a file it read has
@@ -100,6 +101,23 @@ The generated code, snapshot and RBIs go to `sorbet/erb_check/`; add it to `.git
 `erb_check check`, which exits non-zero on new template errors or any Sorbet error elsewhere. Running
 `snapshot` as its own step keeps a boot failure apart from template errors; `check` then finds it current
 and doesn't boot the app again.
+
+## Typing locals from their callers
+
+`erb_check suggest-sigs` prints a `locals_sig` for each template that declares strict locals but has none,
+built from the types Sorbet gives the values its literal callers pass, in templates and in controllers:
+
+```
+app/views/posts/_post.html.erb:1: <%# locals_sig: sig { params(compact: T::Boolean).void } -%>
+  post left out: callers disagree: ::Post at app/views/admin/posts/index.html.erb:4, T.nilable(::String) at app/views/posts/index.html.erb:3
+```
+
+A local is typed when every caller passes it a value Sorbet types and the callers agree; it's nilable when a
+caller can pass nil or its default is `nil`. Every other local is left out, with the reason and the callers,
+so you can decide; a caller passing an untyped value, or locals erb_check can't read, leaves it out. Name files,
+directories or globs to suggest for only those, and add `--write` to insert each line after its template's
+`locals:` line. Calls erb_check can't follow (helpers, `render partial: name`) aren't consulted, so check the
+result with `erb_check check`.
 
 ## In your editor
 

@@ -53,7 +53,7 @@ ROWS = [
   ("projected rows get nominal type", G+"ivar_types.rb", "      return false if node.is_a?(Prism::CallNode) && %i[select reselect find_by_sql].include?(node.name)\n", "", 1),
   ("ivar dependency becomes a contract", G+"ivar_types.rb", "node.is_a?(Prism::InstanceVariableReadNode) || ", "", 1),
   ("editor retains stale ivar types", G+"compiler.rb", "      @ivar_flow = nil\n", "", 1),
-  ("private inferred type escapes", G+"ivar_types.rb", "usable = validate(found.values.uniq, dir, ignores, sites.keys.map(&:first).uniq)", "usable = found.values.uniq", 1),
+  ("private inferred type escapes", G+"type_probe.rb", "      usable = self.usable(found.values.uniq)", "      usable = found.values.uniq", 1),
   ("nested definitions executed", G+"ivar_flow.rb", "           Prism::DefNode, Prism::ClassNode, Prism::ModuleNode, Prism::LambdaNode, Prism::DefinedNode", "           Prism::ClassNode, Prism::ModuleNode, Prism::LambdaNode, Prism::DefinedNode", 1),
   ("singleton mistaken for instance method", G+"ivar_flow.rb", "node.is_a?(Prism::DefNode) && node.receiver.nil?", "node.is_a?(Prism::DefNode)", 1),
   ("inline indentation ignored", G+"inline_template.rb", "file: content.start_offset + written.bytesize - text.bytesize", "file: content.start_offset", 1),
@@ -72,6 +72,15 @@ ROWS = [
   ("snapshot retaken every run", G+"cli.rb", "      reason = runner.reason or return true\n", "      reason = runner.reason || \"forced\"\n", 1),
   ("editor refuses without a snapshot", G+"lsp.rb", "          @snapshot.run\n", "          return 1\n", 1),
   ("failed snapshot ignored", G+"snapshot_runner.rb", '      raise Error, "`erb_check snapshot` failed: #{output}" unless status.success?\n', "", 1),
+  ("suggested private type escapes", G+"suggest_sigs.rb", 'usable = TypeProbe.new(@config, "suggest_probes").usable(drafts.flat_map { |_, typed, _| typed.values }.uniq)', "usable = drafts.flat_map { |_, typed, _| typed.values }", 1),
+  ("nil caller not nilable", G+"suggest_sigs.rb", 'next nilable = true if type == "::NilClass"', 'next if type == "::NilClass"', 1),
+  ("nil default not nilable", G+"suggest_sigs.rb", 'nilable = param.default == "nil"', "nilable = false", 1),
+  ("disagreeing callers typed", G+"suggest_sigs.rb", "case by_type.size", "case [by_type.size, 1].min", 1),
+  ("untyped caller ignored", G+"suggest_sigs.rb", 'next notes << "#{param.name} left out: no type at #{listed(untyped)}" if untyped.any?', "found = found.transform_values(&:compact).reject { |_, t| t.empty? } if untyped.any?", 1),
+  ("callers' values not revealed", G+"compiler.rb", '          next [offset, length, "T.reveal_type("]', "          next", 1),
+  ("Ruby callers ignored", G+"suggest_sigs.rb", "@compiler.graph.ruby_arguments.each", "[].each", 1),
+  ("trim style ignored", G+"suggest_sigs.rb", 'trim = source[close - 1] == "-" ? "-" : ""', 'trim = ""', 1),
+  ("typed locals first in the sig", G+"compiler.rb", "(names | types.keys).each do |name|", "(types.keys | names).each do |name|", 1),
 ]
 only = sys.argv[1:]
 missed = []

@@ -69,25 +69,50 @@ module ErbCheck
       self
     end
 
-    # Whether a template is only reached through the directory fallback.
     # Each literal local a template's render calls pass when `controller` renders it: [callee path, local name,
-    # value node], read from `source` (the file, or an editor's unsaved text), offsets in its bytes. A call that
+    # value node, the call's line], read from `source` (the file, or an editor's unsaved text), offsets in its bytes. A call that
     # resolves to more than one template is left out, and so is a collection's, whose locals come from its items.
     def arguments(template, source, controller)
       dir = File.dirname(template.name)
       template_calls(template, source).flat_map do |call|
         resolved = resolve(call, controller, in_view: true, caller_dir: dir)
-        next [] unless resolved.is_a?(Resolution) && resolved.targets.size == 1 && resolved.values
+        next [] unless resolved.is_a?(Resolution) && resolved.targets.size == 1 && hash_keys(resolved.values)&.any?
         next [] if keyword_node(call, "collection") || keyword_node(call, "object")
 
         resolved.values.elements.filter_map do |el|
           next unless el.is_a?(Prism::AssocNode) && el.key.is_a?(Prism::SymbolNode) && !el.value.is_a?(Prism::ImplicitNode)
 
-          [resolved.targets.first.path, el.key.unescaped, el.value]
+          [resolved.targets.first.path, el.key.unescaped, el.value, call.location.start_line]
         end
       end
     end
 
+    # Each literal local the app's Ruby passes in a render call: [callee path, local name, value node, caller], the
+    # caller as `usages` names it. A call that renders different templates for different controllers is left out,
+    # and so is a collection's.
+    def ruby_arguments
+      @ruby_files.flat_map do |file|
+        found = []
+        ruby_calls(file) do |call, namespace, controller, where|
+          next if !controller || wrapper_for(call, namespace) || keyword_node(call, "collection") || keyword_node(call, "object")
+
+          resolved = concrete(controller).map { |name| resolve(call, name, in_view: false, caller_dir: nil) }
+          next unless resolved.all?(Resolution) && hash_keys(resolved.first&.values)&.any?
+
+          targets = resolved.flat_map(&:targets).uniq
+          next unless targets.size == 1
+
+          resolved.first.values.elements.each do |el|
+            next unless el.is_a?(Prism::AssocNode) && el.key.is_a?(Prism::SymbolNode) && !el.value.is_a?(Prism::ImplicitNode)
+
+            found << [targets.first.path, el.key.unescaped, el.value, where]
+          end
+        end
+        found
+      end
+    end
+
+    # Whether a template is only reached through the directory fallback.
     def fallback?(path)
       @usages[path].all?(&:guessed)
     end
@@ -157,16 +182,7 @@ module ErbCheck
     end
 
     def ruby_renders(file)
-      source = File.read(file)
-      # Only a file that names a render method can call one; most of app/ doesn't.
-      return unless source.include?("render") || @render_wrappers.any? { |w| source.include?(w["method"]) }
-
-      result = Prism.parse(source, filepath: file)
-      walk(result.value, []) do |call, namespace|
-        controller = enclosing_controller(namespace)
-        receiver_controller = call.receiver && constant_name(call.receiver)
-        controller = receiver_controller if receiver_controller && @controllers[receiver_controller]
-        where = "#{file}:#{call.location.start_line}"
+      ruby_calls(file) do |call, namespace, controller, where|
         if (wrapper = wrapper_for(call, namespace))
           wrapper_render(call, wrapper, where)
         elsif controller
@@ -174,6 +190,21 @@ module ErbCheck
         else
           @unresolved << Unresolved.new(caller: where, reason: "render outside a controller")
         end
+      end
+    end
+
+    # Each render call in a Ruby file, with its namespace, the controller whose code it runs in (nil outside one)
+    # and where it is.
+    def ruby_calls(file)
+      source = File.read(file)
+      # Only a file that names a render method can call one; most of app/ doesn't.
+      return unless source.include?("render") || @render_wrappers.any? { |w| source.include?(w["method"]) }
+
+      walk(Prism.parse(source, filepath: file).value, []) do |call, namespace|
+        controller = enclosing_controller(namespace)
+        receiver_controller = call.receiver && constant_name(call.receiver)
+        controller = receiver_controller if receiver_controller && @controllers[receiver_controller]
+        yield call, namespace, controller, "#{file}:#{call.location.start_line}"
       end
     end
 

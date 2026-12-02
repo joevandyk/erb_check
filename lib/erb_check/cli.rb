@@ -11,10 +11,13 @@ module ErbCheck
   # erb_check baseline   compile, run Sorbet, write every template error to the baseline
   # erb_check report     what was checked: contexts, locals, callers erb_check couldn't follow
   # erb_check lsp        language server for editors: Sorbet's, with templates mapped in and out
+  # erb_check suggest-sigs [--write] [paths]   each template's locals_sig, from the types its callers pass
   class CLI
     USAGE = <<~TEXT
       Usage: erb_check <snapshot|compile|check|baseline|report|lsp> [--app PATH] [--all]
+             erb_check suggest-sigs [--write] [PATH|DIR|GLOB ...] [--app PATH]
         --all       with check, print baselined template errors too
+        --write     with suggest-sigs, insert each locals_sig after its template's locals line
         --version   print erb_check's version
     TEXT
 
@@ -51,6 +54,7 @@ module ErbCheck
       when "check" then check
       when "baseline" then write_baseline
       when "report" then report
+      when "suggest-sigs" then suggest_sigs
       when "lsp" then LSP.new(@config).run
       else
         @out.puts USAGE
@@ -74,11 +78,11 @@ module ErbCheck
       0
     end
 
-    def compile
+    def compile(config = @config, **options)
       return false unless current_snapshot
 
       started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-      @compiler = Compiler.new(@config).compile
+      @compiler = Compiler.new(config, **options).compile
       elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
       @out.puts "Compiled #{count(@compiler.units.map(&:template).uniq.size, 'template')} into " \
                 "#{count(@compiler.units.size, 'program')} in #{count(@compiler.registry.contexts.size, 'view context')} " \
@@ -100,15 +104,15 @@ module ErbCheck
       false
     end
 
-    def diagnostics
-      unless @config.sorbet.include?("--no-config") || File.exist?(@config.path("sorbet/config"))
-        @out.puts "No sorbet/config in #{@config.app_root}; run `bundle exec tapioca init` to set up Sorbet."
+    def diagnostics(config = @config, **options)
+      unless config.sorbet.include?("--no-config") || File.exist?(config.path("sorbet/config"))
+        @out.puts "No sorbet/config in #{config.app_root}; run `bundle exec tapioca init` to set up Sorbet."
         return
       end
-      return unless compile
+      return unless compile(config, **options)
 
-      output, status = sorbet
-      parsed = Diagnostics.new(@config).parse(output).diagnostics
+      output, status = sorbet(config)
+      parsed = Diagnostics.new(config).parse(output).diagnostics
       canary, parsed = parsed.partition { |d| Diagnostics.canary?(d.path) }
       # Sorbet exits 1 when it reports errors. Failing with none it could parse means it didn't finish: fail
       # rather than read the silence as a clean app.
@@ -120,7 +124,7 @@ module ErbCheck
         @out.puts output, "Sorbet didn't check the code erb_check generated: it never reported the type revealed in " \
                           "erb_check's canary file. erb_check passes the generated files as arguments to the `sorbet` " \
                           "command (#{@config.sorbet.join(' ')}); make sure it passes them on to `srb tc`, and that " \
-                          "sorbet/config doesn't suppress error 7014 or lower the strictness of #{@config.output}/generated/."
+                          "sorbet/config doesn't suppress error 7014 or lower the strictness of #{config.output}/generated/."
         return
       end
       findings = @compiler.findings.map do |f|
@@ -134,14 +138,15 @@ module ErbCheck
     # (keeping them out of plain `srb tc` and the editor) without hiding them here. Naming them bypasses Sorbet's
     # --ignore; ignoring the directory keeps a sorbet/config that includes it from checking each file twice.
     # The error URL base is Sorbet's default, which Diagnostics reads codes from, whatever sorbet/config sets.
-    def sorbet
-      canary = @config.output_path("generated", "erb_check-canary-#{Process.pid}.rb")
-      args = @config.output_path("sorbet-#{Process.pid}.args")
+    # `config` may write to a directory inside the app's output, which is ignored all the same.
+    def sorbet(config = @config)
+      canary = config.output_path("generated", "erb_check-canary-#{Process.pid}.rb")
+      args = config.output_path("sorbet-#{Process.pid}.args")
       File.write(canary, CANARY_SOURCE)
-      files = Dir.glob("**/*.{rb,rbi}", base: @config.output_path).sort.map { |f| File.join(@config.output, f) }
+      files = Dir.glob("**/*.{rb,rbi}", base: config.output_path).sort.map { |f| File.join(config.output, f) }
       File.write(args, files.join("\n") + "\n")
-      Open3.capture2e(*@config.sorbet, "--ignore=/#{@config.output}/", "--error-url-base=https://srb.help/",
-                      "@#{@config.output}/#{File.basename(args)}", chdir: @config.app_root)
+      Open3.capture2e(*config.sorbet, "--ignore=/#{@config.output}/", "--error-url-base=https://srb.help/",
+                      "@#{config.output}/#{File.basename(args)}", chdir: config.app_root)
     ensure
       FileUtils.rm_f([canary, args].compact)
     end
@@ -188,6 +193,34 @@ module ErbCheck
       @out.puts "Render calls erb_check couldn't follow: #{unresolved.size}"
       unresolved.each { |caller, reason| @out.puts "  #{caller}: #{reason}" }
       0
+    end
+
+    # Compiles in a directory of its own, with each value passed to a target wrapped in T.reveal_type, so the
+    # programs `check` and the editor read are left alone.
+    def suggest_sigs
+      write = @argv.delete("--write")
+      targets = SuggestSigs.targets(@config, @argv.drop(1))
+      return 1 unless current_snapshot
+
+      suggest = @config.with("output" => File.join(@config.output, "suggest"))
+      FileUtils.mkdir_p(suggest.output_path)
+      FileUtils.cp(@config.output_path("snapshot.json"), suggest.output_path)
+      all = diagnostics(suggest, reveal: targets) or return 1
+      suggestions = SuggestSigs.new(@config, @compiler, all.select { |d| d.code == "7014" }).suggestions(targets)
+      suggestions.each do |s|
+        @out.puts "#{s.path}:#{s.line}: #{s.text || 'no locals_sig'}"
+        s.notes.each { |note| @out.puts "  #{note}" }
+      end
+      typed = suggestions.count(&:text)
+      @out.puts "#{count(typed, 'template gets', 'templates get')} a locals_sig; " \
+                "#{targets.size - typed} with strict locals and no locals_sig get none"
+      if write
+        SuggestSigs.write(@config, suggestions)
+        @out.puts "Wrote #{count(typed, 'locals_sig line')}."
+      end
+      0
+    ensure
+      FileUtils.rm_rf(suggest.output_path) if suggest
     end
 
     def count(number, one, many = "#{one}s")

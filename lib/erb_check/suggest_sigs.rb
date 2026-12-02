@@ -94,6 +94,7 @@ module ErbCheck
 
         nilable = param.default == "nil"
         by_type = Hash.new { |h, k| h[k] = [] }
+        as_passed = Hash.new { |h, k| h[k] = [] }
         found.each do |c, types|
           types.each do |type|
             next nilable = true if type == "::NilClass"
@@ -101,12 +102,13 @@ module ErbCheck
             base = type[/\AT\.nilable\((.*)\)\z/, 1]
             nilable ||= !base.nil?
             by_type[base || type] << c
+            as_passed[type] << c
           end
         end
         case by_type.size
         when 0 then notes << "#{param.name} left out: every caller passes nil"
         when 1 then typed[param.name] = nilable ? "T.nilable(#{by_type.keys.first})" : by_type.keys.first
-        else notes << "#{param.name} left out: callers disagree: #{by_type.map { |t, cs| "#{t} at #{listed(cs.uniq)}" }.join(', ')}"
+        else notes << "#{param.name} left out: callers disagree: #{as_passed.map { |t, cs| "#{t} at #{listed(cs.uniq)}" }.join(', ')}"
         end
       end
       [typed, notes]

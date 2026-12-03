@@ -84,6 +84,13 @@ ROWS = [
   ("Ruby callers ignored", G+"suggest_sigs.rb", "@compiler.graph.ruby_arguments.each", "[].each", 1),
   ("trim style ignored", G+"suggest_sigs.rb", 'trim = source[close - 1] == "-" ? "-" : ""', 'trim = ""', 1),
   ("typed locals first in the sig", G+"compiler.rb", "(names | types.keys).each do |name|", "(types.keys | names).each do |name|", 1),
+  ("Ruby callers' values not checked", G+"compiler.rb", "      @findings.concat(ruby_value_findings)\n", "", 1),
+  ("helper renders not followed", G+"render_graph.rb", "          yield call, namespace, users.empty? ? nil : users, true, where", "          yield call, namespace, nil, true, where", 1),
+  ("helper followed for every controller", G+"render_graph.rb", "c[\"helper_modules\"].each { |m| users[m] << c[\"name\"] if @live.include?(c[\"name\"]) }", "c[\"helper_modules\"].each { |m| @controllers.each_key { |n| users[m] << n if @live.include?(n) } }", 1),
+  ("collection items not checked", G+"render_graph.rb", "        found << [as, collection, :each]\n", "", 1),
+  ("collection checked as one item", G+"compiler.rb", "check_#{'each_' if kind == :each}#{name}(", "check_#{name}(", 1),
+  ("object not checked", G+"render_graph.rb", "        found << [as, object, :value]\n", "", 1),
+  ("check errors outside the check kept", G+"type_probe.rb", "next unless key && detail.any? { |text| text.include?(\"ErbCheck::Generated::L\") }", "next unless key", 1),
 ]
 only = sys.argv[1:]
 missed = []

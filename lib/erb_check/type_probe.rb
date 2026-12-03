@@ -6,9 +6,10 @@ require "open3"
 require "prism"
 
 module ErbCheck
-  # Asks Sorbet the type of Ruby values in their original lexical and local-variable scope. The run replaces each
-  # file holding a value with one temporary copy that wraps the value in T.reveal_type; it never changes application
-  # files or feeds duplicate method definitions to Sorbet. Only ordinary, reusable type expressions come out.
+  # Asks Sorbet about Ruby values in their original lexical and local-variable scope: their types, or whether a
+  # check accepts them. The run replaces each file holding a value with one temporary copy that wraps the value; it
+  # never changes application files or feeds duplicate method definitions to Sorbet. Only ordinary, reusable type
+  # expressions come out.
   class TypeProbe
     def initialize(config, dir_name)
       @config = config
@@ -18,37 +19,7 @@ module ErbCheck
     # `sites` is { app-relative path => [[key, value node], ...] }, the nodes parsed from the file as it is on disk.
     # Returns { key => type expression } for the values Sorbet types with an expression usable anywhere.
     def types(sites)
-      FileUtils.rm_rf(@dir)
-      FileUtils.mkdir_p(@dir)
-      lines = {}
-      originals = []
-      sites.each do |path, file_sites|
-        source = File.binread(@config.path(path))
-        next if file_sites.empty? || source.match?(/^# typed: ignore\b/)
-
-        originals << path
-        generated = File.join(@dir, "#{Digest::SHA256.hexdigest(path)[0, 16]}.rb")
-        out = +"# typed: true\n".b
-        cursor = 0
-        file_sites.sort_by { |_, node| node.location.start_offset }.each do |key, node|
-          next if node.location.start_offset < cursor
-
-          out << source.byteslice(cursor...node.location.start_offset)
-          out << "T.reveal_type(\n"
-          lines[[generated, out.count("\n")]] = key
-          out << node.slice.b << "\n)"
-          cursor = node.location.end_offset
-        end
-        out << source.byteslice(cursor..)
-        # The first sigil wins; remove the source's old sigil, retaining line counts.
-        out = out.sub(/(?<=\n)# typed: (?:ignore|false|true|strict|strong)/, "# original typed sigil")
-        File.binwrite(generated, out)
-      end
-      return {} if lines.empty?
-
-      ignores = originals.map { |path| "--ignore=/#{path}" }
-      output, = Open3.capture2e(*@config.sorbet, *ignores, *lines.keys.map(&:first).uniq,
-                               "--no-error-count", chdir: @config.app_root)
+      output, lines = run(sites.transform_values { |list| list.map { |key, node| [key, node, "T.reveal_type("] } })
       found = {}
       output.each_line do |line|
         next unless (match = line.match(/\A(.+\.rb):(\d+): Revealed type: `([^`]+)`/))
@@ -59,6 +30,23 @@ module ErbCheck
       end
       usable = self.usable(found.values.uniq)
       found.select { |_, type| usable.include?(type) }
+    ensure
+      FileUtils.rm_rf(@dir)
+    end
+
+    # Sorbet's errors where a value is passed to a check: `sites` is { path => [[key, value node, call prefix], ...] },
+    # each value written as `prefix<value>)`, and `files` define the checks. Returns { key => [message, ...] }.
+    def errors(sites, files)
+      output, lines = run(sites, files)
+      found = Hash.new { |h, k| h[k] = [] }
+      blocks(output).each do |header, detail|
+        # Sorbet reports a rejected argument on the value's first line, the line after its prefix.
+        key = lines[[File.expand_path(header[:path], @config.app_root), header[:line].to_i - 1]]
+        next unless key && detail.any? { |text| text.include?("ErbCheck::Generated::L") }
+
+        found[key] << Diagnostics.normalize(header[:message])
+      end
+      found
     ensure
       FileUtils.rm_rf(@dir)
     end
@@ -109,6 +97,55 @@ module ErbCheck
         elsif node.name == :[] && node.receiver&.slice&.match?(/\AT::(?:Array|Hash|Set|Enumerable|Enumerator|Range|Class)\z/)
           types = args.map { |arg| qualify(arg) }
           "#{node.receiver.slice}[#{types.join(', ')}]" if types.all?
+        end
+      end
+    end
+
+    private
+
+    # Writes the copies and runs Sorbet over them; returns its output and { [copy, prefix line] => key }.
+    def run(sites, files = [])
+      FileUtils.rm_rf(@dir)
+      FileUtils.mkdir_p(@dir)
+      lines = {}
+      originals = []
+      sites.each do |path, file_sites|
+        source = File.binread(@config.path(path))
+        next if file_sites.empty? || source.match?(/^# typed: ignore\b/)
+
+        originals << path
+        generated = File.join(@dir, "#{Digest::SHA256.hexdigest(path)[0, 16]}.rb")
+        out = +"# typed: true\n".b
+        cursor = 0
+        file_sites.sort_by { |_, node| node.location.start_offset }.each do |key, node, prefix|
+          next if node.location.start_offset < cursor
+
+          out << source.byteslice(cursor...node.location.start_offset)
+          out << prefix.b << "\n"
+          lines[[generated, out.count("\n")]] = key
+          out << node.slice.b << "\n)"
+          cursor = node.location.end_offset
+        end
+        out << source.byteslice(cursor..)
+        # The first sigil wins; remove the source's old sigil, retaining line counts.
+        out = out.sub(/(?<=\n)# typed: (?:ignore|false|true|strict|strong)/, "# original typed sigil")
+        File.binwrite(generated, out)
+      end
+      return ["", {}] if lines.empty?
+
+      ignores = originals.map { |path| "--ignore=/#{path}" }
+      output, = Open3.capture2e(*@config.sorbet, *ignores, "--ignore=/#{@config.output}/", *lines.keys.map(&:first).uniq,
+                               *files, "--no-error-count", chdir: @config.app_root)
+      [output, lines]
+    end
+
+    # Sorbet's errors, each its header match and the lines under it.
+    def blocks(output)
+      output.each_line(chomp: true).each_with_object([]) do |line, list|
+        if (match = Diagnostics::HEADER.match(line)) && match[:code]
+          list << [match, []]
+        elsif list.any?
+          list.last[1] << line
         end
       end
     end

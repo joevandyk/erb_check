@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.1 (2026-12-02)
 
 - Typing controller ivars takes fewer Sorbet runs: each probe pass checks the types the pass before found, instead
   of a run of its own per pass.

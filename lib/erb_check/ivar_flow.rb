@@ -70,10 +70,13 @@ module ErbCheck
     end
 
     # What every render of the controller has in common, when the flow ran every render in its code: a layout is
-    # rendered with any of them.
+    # rendered with any of them. An action renders implicitly only when it has a template.
     def layout_values(name)
       (@layout_values ||= {})[name] ||= if complete?(name)
-        join_values(@records.select { |(controller, _), _| controller == name }.values.flatten(1))
+        renders = @records.select do |(controller, caller), _|
+          controller == name && (caller.match?(/:\d+\z/) || @graph.implicitly_rendered?(caller))
+        end
+        join_values(renders.values.flatten(1))
       else
         {}
       end

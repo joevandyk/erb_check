@@ -645,6 +645,8 @@ RSpec.describe "controller ivars" do
         class IvarOrdersController < ActionController::Base
           def show; @order = Order.new; @title = Order.new; end
           def edit; @order = Order.new; end
+          # A public method with no template never renders the layout.
+          def helperish; end
           private
           # Renders that can't render the layout don't hold it back.
           def oops; render json: {}, status: 422; render "ivar_orders/show", layout: false; render partial: "ivar_orders/other"; end

@@ -49,6 +49,12 @@ module ErbCheck
       @usages[path].to_a
     end
 
+    # Whether "Controller#action" renders a template implicitly.
+    def implicitly_rendered?(caller)
+      @implicit_callers ||= @usages.values.flat_map { |list| list.map(&:caller) }.to_set
+      @implicit_callers.include?(caller)
+    end
+
     def rendering_controllers
       @usages.values.flat_map(&:to_a).reject(&:guessed).map(&:controller).uniq
     end

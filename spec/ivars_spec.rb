@@ -796,18 +796,27 @@ RSpec.describe "controller ivars" do
       RUBY
     }
     views = {
-      "ivar_other/index" => "<p>index</p>\n", "layouts/ivar_other" => "<%= @flagged %>\n",
+      "ivar_other/index" => "<%= render template: 'ivar_extra/profile' %><%= render 'ivar_other/part' %>\n",
+      "layouts/ivar_other" => "<%= @flagged %>\n",
+      "ivar_extra/profile" => "<% @tag = 3 %>\n", "ivar_extra/inner" => "<% @inner = 2 %><%= render template: 'ivar_extra/deeper' %>\n",
+      "ivar_extra/deeper" => "<% @deep = 2 %>\n", "ivar_extra/via_part" => "<% @via = 2 %>\n",
       "ivar_pages/show" => "<% @page_title = \"Show\" %><% @count = 1 %><% @branch = 1 if true %><% @computed = @order %>" \
-                           "<% @shared = 1 %><%= render 'ivar_pages/part' %>\n",
+                           "<% @shared = 1 %><% @tag = 't' %><% @inner = 'i' %><% @deep = 'd' %><% @via = 'v' %>" \
+                           "<%= render 'ivar_pages/part' %>\n",
       "ivar_pages/edit" => "<% @page_title = \"Edit \#{1}\" %><% @count = :two %><% @branch = 1 %><% @computed = 1 %><% @shared = 1 %>" \
-                           "<% @flagged = 1 %>\n",
-      "ivar_pages/_part" => "<% @shared = 2 %>\n",
-      "layouts/ivar_pages" => "<%= @page_title.nope %>\n<%= @count %>\n<%= @branch %>\n<%= @computed %>\n<%= @shared %>\n",
+                           "<% @flagged = 1 %><% @tag = 't' %><% @inner = 'i' %><% @deep = 'd' %><% @via = 'v' %>" \
+                           "<%= render template: 'ivar_extra/inner' %>\n",
+      "ivar_pages/_part" => "<% @shared = 2 %>\n", "ivar_other/_part" => "<%= render template: 'ivar_extra/via_part' %>\n",
+      "layouts/ivar_pages" => "<%= @page_title.nope %>\n<%= @count %>\n<%= @branch %>\n<%= @computed %>\n<%= @shared %>\n" \
+                              "<%= @tag %>\n<%= @inner %>\n<%= @deep %>\n<%= @via %>\n",
     }
     flow_app(controllers, views) do |root, data|
       diagnostics, _, compiler, output = check(root, data)
-      # A branch, a non-literal and a partial's write leave their ivars unknown.
-      expect(inferred(compiler, "layouts/ivar_pages")).to eq([{ "@page_title" => "::String", "@count" => "T.any(::Integer, ::Symbol)" }])
+      # A branch, a non-literal, a partial's write, a template the page renders (or one that renders) and a template
+      # any partial renders leave their ivars unknown; a template only another controller's page renders doesn't.
+      expect(inferred(compiler, "layouts/ivar_pages")).to eq(
+        [{ "@page_title" => "::String", "@count" => "T.any(::Integer, ::Symbol)", "@tag" => "::String" }]
+      )
       expect(diagnostics.map { |d| [d.path.delete_prefix("app/views/"), d.line] }).to eq([["layouts/ivar_pages.html.erb", 1]]), output
       # A page erb_check can't see may assign anything a view assigns.
       expect(inferred(compiler, "layouts/ivar_other")).to eq([{}])

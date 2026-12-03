@@ -119,6 +119,9 @@ ROWS = [
   ("non-literal page writes typed", G+"compiler.rb", "top.include?(n) && literal_type(n.value) }", "top.include?(n) && (literal_type(n.value) || \"::Integer\") }", 1),
   ("nested writes trusted", G+"ivar_flow.rb", "unknown = writes.select { |_, type| type.nil? }.keys + @nested_writes.to_a", "unknown = writes.select { |_, type| type.nil? }.keys", 1),
   ("unseen page trusted", G+"ivar_flow.rb", "next [[values.except(*@view_writes), ALL]] if pages.empty?", "next [[values, ALL]] if pages.empty?", 1),
+  ("rendered pages' writes ignored", G+"compiler.rb", "page_writes: with_rendered_pages(page_writes)", "page_writes: page_writes", 1),
+  ("rendered pages not followed", G+"compiler.rb", "          queue.concat(inside[template.path])\n", "", 1),
+  ("pages rendered from partials trusted", G+"compiler.rb", "rendered_pages.select { |_, callers| callers.any?(&:partial?) }.keys", "[]", 1),
 ]
 only = sys.argv[1:]
 missed = []

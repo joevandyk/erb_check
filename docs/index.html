@@ -275,8 +275,9 @@ posts/show.html.erb:7:16: Method `time_ago_in_word` does not exist on `the templ
   <h3>A helper only one controller has</h3>
   <p>Both the public list and the admin list render this partial. <code>current_admin</code> exists only in the admin controllers, so the public page would raise.</p>
   <div class="file">posts/_post.html.erb</div>
-  <pre class="src"><code><span><i>7</i>  &lt;% end %&gt;</span><span class="hit"><i>8</i>  &lt;% if <span class="err">current_admin</span> %&gt;</span><span><i>9</i>    &lt;%= link_to &quot;Edit&quot;, edit_admin_post_path(post) %&gt;</span><span><i>10</i>  &lt;% end %&gt;</span></code></pre>
-  <pre class="out"><code>app/views/posts/_post.html.erb:8:9: Method `current_admin` does not exist on `the template` <a href="https://srb.help/7003">https://srb.help/7003</a>
+  <pre class="src"><code><span><i>11</i>  &lt;% end %&gt;</span><span class="hit"><i>12</i>  &lt;% if <span class="err">current_admin</span> %&gt;</span><span><i>13</i>    &lt;%= link_to &quot;Edit&quot;, edit_admin_post_path(post) %&gt;</span><span><i>14</i>  &lt;% end %&gt;</span></code></pre>
+  <pre class="out"><code>app/views/posts/_post.html.erb:12:9: Method `current_admin` does not exist on `the template` <a href="https://srb.help/7003">https://srb.help/7003</a>
+  (checked as PostsController; no error as Admin::PostsController)
   Got `the template` originating from:
     app/views/posts/_post.html.erb:1:
   Did you mean `current_page?`?
@@ -286,9 +287,9 @@ posts/show.html.erb:7:16: Method `time_ago_in_word` does not exist on `the templ
   <h3>A route that doesn't exist</h3>
   <p>There is no edit route for admin posts. The partial is checked once for each controller that renders it.</p>
   <div class="file">posts/_post.html.erb</div>
-  <pre class="src"><code><span><i>8</i>  &lt;% if current_admin %&gt;</span><span class="hit"><i>9</i>    &lt;%= link_to &quot;Edit&quot;, <span class="err">edit_admin_post_path</span>(post) %&gt;</span><span><i>10</i>  &lt;% end %&gt;</span></code></pre>
-  <pre class="out"><code>app/views/posts/_post.html.erb:9:25: Method `edit_admin_post_path` does not exist on `the template` <a href="https://srb.help/7003">https://srb.help/7003</a>
-  (checked as PostsController, Admin::PostsController)
+  <pre class="src"><code><span><i>12</i>  &lt;% if current_admin %&gt;</span><span class="hit"><i>13</i>    &lt;%= link_to &quot;Edit&quot;, <span class="err">edit_admin_post_path</span>(post) %&gt;</span><span><i>14</i>  &lt;% end %&gt;</span></code></pre>
+  <pre class="out"><code>app/views/posts/_post.html.erb:13:25: Method `edit_admin_post_path` does not exist on `the template` <a href="https://srb.help/7003">https://srb.help/7003</a>
+  (checked as Admin::PostsController, PostsController)
   Got `the template` originating from:
     app/views/posts/_post.html.erb:1:
   Did you mean `admin_posts_path`?
@@ -296,13 +297,13 @@ posts/show.html.erb:7:16: Method `time_ago_in_word` does not exist on `the templ
 </article>
 <article class="card">
   <h3>The wrong type passed to a partial</h3>
-  <p>The partial declares <code>post: ::Post</code> in its <code>locals_sig</code>, so the value at the call is checked against it.</p>
+  <p>The partial types <code>post</code> as <code>::Post</code> in its <code>locals:</code> declaration, so the value at the call is checked against it.</p>
   <div class="file">posts/_post.html.erb</div>
-  <pre class="src"><code><span><i>1</i>&lt;%# locals: (post:, compact: false) -%&gt;</span><span><i>2</i>&lt;%# locals_sig: sig { params(post: ::Post, compact: T::Boolean).void } %&gt;</span></code></pre>
+  <pre class="src"><code><span><i>1</i>&lt;%# locals: (</span><span><i>2</i>  #: ::Post</span><span><i>3</i>  post:,</span><span><i>4</i>  #: bool</span><span><i>5</i>  compact: false</span><span><i>6</i>) -%&gt;</span></code></pre>
   <div class="file next">posts/index.html.erb</div>
   <pre class="src"><code><span><i>2</i>&lt;% @posts.each do |post| %&gt;</span><span class="hit"><i>3</i>  &lt;%= render &quot;posts/post&quot;, post: <span class="err">post.title</span> %&gt;</span><span><i>4</i>&lt;% end %&gt;</span></code></pre>
   <pre class="out"><code>app/views/posts/index.html.erb:3:34: Expected `Post` but found `T.nilable(String)` for argument `post` <a href="https://srb.help/7002">https://srb.help/7002</a>
-  Expected `Post` for argument `post` of the rendered template&#x27;s `locals_sig`:
+  Expected `Post` for argument `post` of the rendered template&#x27;s locals:
     app/views/posts/_post.html.erb:2:
   Got `T.nilable(String)` originating from:
     app/views/posts/index.html.erb:3:</code></pre>
@@ -311,14 +312,14 @@ posts/show.html.erb:7:16: Method `time_ago_in_word` does not exist on `the templ
   <h3>A missing required local</h3>
   <p>Strict locals are keyword arguments. A literal <code>render</code> that leaves one out is reported at the call, before Rails raises at runtime.</p>
   <div class="file">posts/_post.html.erb</div>
-  <pre class="src"><code><span><i>1</i>&lt;%# locals: (post:, compact: false) -%&gt;</span><span><i>2</i>&lt;%# locals_sig: sig { params(post: ::Post, compact: T::Boolean).void } %&gt;</span></code></pre>
+  <pre class="src"><code><span><i>1</i>&lt;%# locals: (</span><span><i>2</i>  #: ::Post</span><span><i>3</i>  post:,</span><span><i>4</i>  #: bool</span><span><i>5</i>  compact: false</span><span><i>6</i>) -%&gt;</span></code></pre>
   <div class="file next">posts/index.html.erb</div>
   <pre class="src"><code><span><i>4</i>&lt;% end %&gt;</span><span class="hit"><i>5</i><span class="err-line">&lt;%= render &quot;posts/post&quot;, compact: true %&gt;</span></span></code></pre>
   <pre class="out"><code>app/views/posts/index.html.erb:5: Renders app/views/posts/_post.html.erb without required locals post [ERB1001]</code></pre>
 </article>
 
     </div>
-    <p class="note">Fixed, the same app reports <code>0 template errors</code>. Sorbet checks calls on what it can type: helpers, routes, constants, typed locals, controller instance variables whose type the action proves, and chains from those. Give a local a <code>locals_sig</code> to check the calls on it.</p>
+    <p class="note">Fixed, the same app reports <code>0 template errors</code>. Sorbet checks calls on what it can type: helpers, routes, constants, typed locals, controller instance variables whose type the action proves, and chains from those. Give a local a <code>#:</code> type in its <code>locals:</code> declaration to check the calls on it.</p>
   </div>
 </section>
 
@@ -338,7 +339,7 @@ posts/show.html.erb:7:16: Method `time_ago_in_word` does not exist on `the templ
 <section id="setup">
   <div class="wrap">
     <h2>Recommended setup</h2>
-    <p class="intro">Rails 7.1 or later, Sorbet, Tapioca 0.19.1 or later. If your app already runs Sorbet, start at the third command.</p>
+    <p class="intro">Rails 8.1 or later, Sorbet, Tapioca 0.19.1 or later. If your app already runs Sorbet, start at the third command.</p>
     <div class="two">
       <div>
         <div class="label">Gemfile</div>
@@ -375,9 +376,13 @@ bundle exec erb_check check</code></pre>
 })
 vim.lsp.enable("erb_check")</code></pre>
         <h3>Typing a partial</h3>
-<pre class="block"><code>&lt;%# locals: (post:, compact: false) -%&gt;
-&lt;%# locals_sig: sig { params(post: ::Post, compact: T::Boolean).void } %&gt;</code></pre>
-        <p>Rails enforces the first line at runtime. The second gives Sorbet the types, and every literal <code>render</code> of the partial is checked against both.</p>
+<pre class="block"><code>&lt;%# locals: (
+  #: Post
+  post:,
+  #: bool
+  compact: false
+) -%&gt;</code></pre>
+        <p>Rails enforces the declaration at runtime. Each <code>#:</code> comment gives the local below it an RBS type, which erb_check translates the way Sorbet does (<code>bool</code> is <code>T::Boolean</code>, <code>Post?</code> is <code>T.nilable(Post)</code>), and every literal <code>render</code> of the partial is checked against both. Don't end a line inside the declaration with <code>)</code>: Rails stops reading there. Coming from <code>locals_sig</code>? <code>erb_check convert-locals --write</code> moves its types into <code>locals:</code>.</p>
       </div>
     </div>
   </div>
@@ -392,7 +397,7 @@ vim.lsp.enable("erb_check")</code></pre>
       <li><h3>See where you stand</h3><p>Run <code>erb_check snapshot</code>, then <code>erb_check check --all</code> for every template error and <code>erb_check report</code> for coverage: how many instance variable reads are typed, and which render calls erb_check couldn't follow.</p></li>
       <li><h3>Baseline, then gate CI</h3><p><code>erb_check baseline</code> writes today's errors to <code>.erbcheck-baseline.json</code>. Commit it and add <code>check</code> to CI. From then on only new errors fail the build.</p></li>
       <li><h3>Make renders literal</h3><p>Write each render as <code>render "orders/order", order: order</code>. erb_check follows it to the partial and checks the partial as each controller that renders it.</p></li>
-      <li><h3>Declare and type locals</h3><p>Add <code>locals:</code> and <code>locals_sig:</code> to partials as you touch them. This is where most real bugs turn up: a nil association, a nil timestamp, the wrong object passed in.</p></li>
+      <li><h3>Declare and type locals</h3><p>Add <code>locals:</code> with a <code>#:</code> type above each local to partials as you touch them; <code>erb_check suggest-types</code> suggests the types from their callers. This is where most real bugs turn up: a nil association, a nil timestamp, the wrong object passed in.</p></li>
       <li><h3>Burn down the baseline</h3><p>Fix each error the way you'd fix it in Ruby. Handle a nil that can happen, use <code>T.must</code> where it can't, and assign a repeated call to a local so Sorbet can narrow it. Re-run <code>baseline</code> as the list shrinks, until the file is empty.</p></li>
     </ol>
 
@@ -414,10 +419,16 @@ vim.lsp.enable("erb_check")</code></pre>
 
 4. Run `bundle exec erb_check snapshot`, `bundle exec erb_check check --all` and `bundle exec erb_check report`. Expect few errors at first: Sorbet checks nothing called on an untyped local, and most bugs turn up in step 5.
 
-5. Make every partial declare its locals and their types:
-   `&lt;%# locals: (order:, compact: false) -%&gt;`
-   `&lt;%# locals_sig: sig { params(order: ::Order, compact: T::Boolean).void } %&gt;`
-   Rails enforces strict locals at runtime, so first find every caller and make each one pass exactly those locals. Replace renders erb_check can&#x27;t follow (`render @order`, `render order`, `render partial: name`) with literal ones (`render &quot;orders/order&quot;, order: order`). Keep collection renders working.
+5. Make every partial declare its locals, with each local&#x27;s RBS type in a `#:` comment on the line above it:
+   ```erb
+   &lt;%# locals: (
+     #: Order
+     order:,
+     #: bool
+     compact: false
+   ) -%&gt;
+   ```
+   Don&#x27;t end a line inside the declaration with `)`; Rails stops reading there. `bundle exec erb_check suggest-types` suggests types from the callers. Rails enforces strict locals at runtime, so first find every caller and make each one pass exactly those locals. Replace renders erb_check can&#x27;t follow (`render @order`, `render order`, `render partial: name`) with literal ones (`render &quot;orders/order&quot;, order: order`). Keep collection renders working.
 
 6. Fix each error in the template, the way you&#x27;d fix it in Ruby:
    - A value that can be nil really can be, so handle it: `if (placed_at = @order.placed_at)`, `&amp;.`, or a fallback.
@@ -442,7 +453,6 @@ vim.lsp.enable("erb_check")</code></pre>
     <ul class="limits">
       <li>Calls on untyped locals and on instance variables whose type the action doesn't prove aren't checked. <code>erb_check report</code> shows how many are typed.</li>
       <li>Render targets that aren't literal (<code>render @post</code>, <code>render partial: name</code>) can't be followed. A partial only they reach is checked as its directory's controller, or as the controller you pin in <code>.erbcheck.yml</code>.</li>
-      <li>Values passed from controllers, helpers and collection renders aren't checked against a partial's <code>locals_sig</code> yet.</li>
       <li>Sorbet doesn't narrow on <code>defined?(local)</code> or <code>respond_to?(:helper)</code>. Declare the local with a default instead.</li>
       <li>Sorbet doesn't narrow a repeated method call, such as <code>if @post.author</code> followed by <code>@post.author.name</code>. Assign it to a local once.</li>
       <li>The editor server reads the snapshot when it starts. Restart it after adding a controller, helper or component.</li>

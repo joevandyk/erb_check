@@ -105,6 +105,7 @@ ROWS = [
   ("layoutless renders hold back the layout", G+"ivar_flow.rb", "(n.receiver.nil? || n.receiver.is_a?(Prism::SelfNode)) && layout?(n)", "(n.receiver.nil? || n.receiver.is_a?(Prism::SelfNode))", 1),
   ("unprobed values ranked", G+"ivar_flow.rb", "if !value && @probed.include?(site)", "unless value", 1),
   ("same value on several lines counted apart", G+"compiler.rb", "sites.map { |file, _, value| [file, value] }.uniq.each { |key| counts[key] += 1 }", "sites.map { |file, line, value| [file, value, line] }.uniq.each { |file, value, _| counts[[file, value]] += 1 }", 1),
+  ("quoted literal with parentheses left unwidened", G+"type_probe.rb", '      text = text.gsub(/\\b(String|Integer|Float|Symbol)\\((?:"(?:[^"\\\\]|\\\\.)*"|:"(?:[^"\\\\]|\\\\.)*"|[^()"]*)\\)/) { Regexp.last_match(1) }', '      text = text.gsub(/\\b(?:String|Integer|Float|Symbol)\\([^()]*\\)/) { |s| s.split("(").first }', 1),
 ]
 only = sys.argv[1:]
 missed = []

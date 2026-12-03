@@ -72,7 +72,8 @@ module ErbCheck
     # Widen literal types, and reject Sorbet's display-only syntax (shapes, tuples, attached classes,
     # type members, etc.). Unknowns, even inside a container or union, stay unknown.
     def self.type_expression(text)
-      text = text.gsub(/\b(?:String|Integer|Float|Symbol)\([^()]*\)/) { |s| s.split("(").first }
+      # A literal's value can hold parentheses and quotes: skip over a quoted one whole.
+      text = text.gsub(/\b(String|Integer|Float|Symbol)\((?:"(?:[^"\\]|\\.)*"|:"(?:[^"\\]|\\.)*"|[^()"]*)\)/) { Regexp.last_match(1) }
       text = text.gsub(/\b(?:TrueClass|FalseClass)\b/, "T::Boolean")
       return if text.include?("T.untyped")
 

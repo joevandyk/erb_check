@@ -76,6 +76,8 @@ RSpec.describe "controller ivars" do
     expect(ErbCheck::TypeProbe.type_expression('T::Array[T.any(Order, Other)]')).to eq('T::Array[T.any(::Order, ::Other)]')
     expect(ErbCheck::TypeProbe.type_expression('T.nilable(Order)')).to eq('T.nilable(::Order)')
     expect(ErbCheck::TypeProbe.type_expression('String("hello")')).to eq('::String')
+    expect(ErbCheck::TypeProbe.type_expression('String("Admin (Crowd Cow)")')).to eq('::String')
+    expect(ErbCheck::TypeProbe.type_expression('T.any(String("a) \\" b"), Symbol(:"x(y)"))')).to eq('T.any(::String, ::Symbol)')
     expect(ErbCheck::TypeProbe.type_expression('FalseClass')).to eq("T::Boolean")
     ['T::Array[T.untyped]', 'T.any(Order, T.untyped)', '[Order, Other]', '{foo: Order}', 'T.attached_class', 'T.class_of(Order)'].each do |type|
       expect(ErbCheck::TypeProbe.type_expression(type)).to be_nil

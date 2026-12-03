@@ -2,15 +2,6 @@
 
 ## Unreleased
 
-- Partials and layouts get controller ivar types: a partial what every template rendering it has, a layout what
-  every render of its controller has in common, less any ivar a template or view helper writes.
-- `report` lists the untyped assignments behind template ivar reads, by how many reads each leaves untyped
-  (`--top N`, 20 by default), so you know which sigs to add first.
-- A string or symbol literal whose value holds parentheses now widens to `String` or `Symbol` instead of
-  leaving the ivar untyped.
-
-## Unreleased
-
 - Values a controller or helper passes in a literal `render` are checked against the partial's `locals_sig`
   and reported as ERB1004 at their line, with Sorbet's message. A helper's render is followed for every
   controller whose views include the helper, so its partial is also checked in those controllers' contexts. A
@@ -19,6 +10,12 @@
 - A render in a concern (a module the app defines that controllers include) is followed for every controller
   that includes it, for the contexts its partial is checked in and for ERB1004. The snapshot records each
   controller's app modules, so a snapshot another erb_check version took is retaken.
+- Partials and layouts get controller ivar types: a partial what every template rendering it has, a layout what
+  every render of its controller has in common, less any ivar a template or view helper writes.
+- `report` lists the untyped assignments behind template ivar reads, by how many reads each leaves untyped
+  (`--top N`, 20 by default), so you know which sigs to add first.
+- A string or symbol literal whose value holds parentheses now widens to `String` or `Symbol` instead of
+  leaving the ivar untyped.
 
 ## 0.4.1 (2026-12-02)
 

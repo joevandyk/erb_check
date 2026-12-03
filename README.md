@@ -45,8 +45,9 @@ app/controllers/orders_controller.rb:40: Renders app/views/orders/_card.html.erb
 - **Controller instance variables** get Sorbet's types when supported assignments and the effective
   callback chain establish them before rendering. Inherited actions, callback order and filters, skips,
   early responses, `respond_to` blocks and literal renders participate, and guards such as
-  `return redirect_to(orders_path) unless @order` narrow nil away. Different types reaching one template
-  form a union; a missing fact stays `T.untyped`. [Supported cases and limits](docs/controller-ivars.md).
+  `return redirect_to(orders_path) unless @order` narrow nil away. A partial gets the types every template
+  rendering it has, and a layout what every render of its controller has in common, less the ivars views and
+  helpers write. Different types reaching one template form a union; a missing fact stays `T.untyped`. [Supported cases and limits](docs/controller-ivars.md).
 - **Output identical to Rails.** Templates compile with Rails' own Erubi handler, or with Herb for the
   formats your app compiles with Herb, byte for byte: Rails main's Herb handler, or ReActionView's with
   `config.intercept_erb = true`. `.html.herb` templates compile with Herb.
@@ -207,7 +208,8 @@ python3 script/mutate.py      # breaks one rule at a time; every row must make a
 ## Limits
 
 - Calls on untyped locals and instance variables aren't checked; type locals with `locals_sig`.
-  `report` shows ivar coverage, and `sorbet/erb_check/ivars.json` records each program's inferred types.
+  `report` shows ivar coverage and ranks the untyped assignments behind ivar reads, so you know which sigs to
+  add first; `sorbet/erb_check/ivars.json` records each program's inferred types.
 - Typed ivars expose existing Sorbet/RBI limitations too: repeated association guards don't narrow a
   subsequent method call, and an RBI may declare a persisted association nullable. These diagnostics
   remain visible; erb_check doesn't strengthen application contracts or suppress them.

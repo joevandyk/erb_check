@@ -57,7 +57,7 @@ Sorbet checks calls on what it can type: helpers, constants, typed locals and iv
 
 ## Requirements
 
-Rails 7.1 or later (CI runs the specs against 7.1, 7.2, 8.0 and 8.1; typing locals needs 8.1), Sorbet, Tapioca 0.19.1 or later (for
+Rails 8.1 or later, Sorbet, Tapioca 0.19.1 or later (for
 your gems' and models' RBIs), and Herb 0.11.
 
 ## Setup
@@ -129,14 +129,13 @@ Rails reads and enforces the declaration as it is. erb_check translates each typ
 RBS comments do (`bool` is `T::Boolean`, `Post?` is `T.nilable(Post)`, `Post | String` is `T.any(Post, String)`,
 `Array[Post]` is `T::Array[Post]`, `untyped` is `T.untyped`; [Sorbet's rules](https://sorbet.org/docs/rbs-support)),
 and Sorbet checks the types: an error in a type points at it in the comment. A local with no `#:` comment stays
-`T.untyped`. erb_check reports a `#:` comment that isn't directly above a local (ERB1007), and a type that isn't
-RBS or that Sorbet doesn't support there, such as an interface or a literal like `1` (ERB1008).
+`T.untyped`. erb_check reports a `#:` comment that isn't directly above a local (ERB1006), and a type that isn't
+RBS or that Sorbet doesn't support there, such as an interface or a literal like `1` (ERB1007).
 
-This needs Rails 8.1, the first to read `locals:` across lines. An earlier Rails treats a multi-line declaration
-as no declaration and enforces nothing, so erb_check reports one there (ERB1005). Rails 8.1 stops reading the
-declaration at the first `)` that ends a line, so no line inside it can end with `)`: a grouped type such as
-`#: (Post | String)` on its own line, or a default such as `count: Integer("0")` ending one, leaves Rails a
-declaration it can't compile, and the template raises when rendered. erb_check reports that (ERB1006) with the
+Rails reads the declaration across lines and stops at the first `)` that ends a line, so no line inside it can
+end with `)`: a grouped type such as `#: (Post | String)` on its own line, or a default such as
+`count: Integer("0")` ending one, leaves Rails a declaration it can't compile, and the template raises when
+rendered. erb_check reports that (ERB1005) with the
 line where Rails stops. Write `(Post | String)?`, or put text after the `)` on the same line, such as a comment.
 
 ### Upgrading from `locals_sig`

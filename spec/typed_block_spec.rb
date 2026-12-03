@@ -4,11 +4,8 @@ require "spec_helper"
 require "stringio"
 require "erb_check/cli"
 
-# Locals typed in RBS by a `#:` comment above each one inside Rails' own `locals:` declaration. The suite reads
-# `locals:` as Rails 8.1 does (spec_helper); examples about an older Rails stub its one-line pattern.
+# Locals typed in RBS by a `#:` comment above each one inside Rails' own `locals:` declaration.
 RSpec.describe "typed locals" do
-  RAILS_8_0_LOCALS = /\#\s+locals:\s+\((.*)\)/
-
   TYPED_CARD = <<~ERB
     <%# locals: (
       #: ::Widget
@@ -38,7 +35,7 @@ RSpec.describe "typed locals" do
       source = "<%# locals: (\n  #: ::Widget\n\n  widget:,\n  size: nil, #: Integer\n  compact: false\n) -%>\n"
       contracts = ErbCheck::Contracts.new(source)
       expect(contracts.typed_params).to eq({})
-      expect(problems(source)).to eq([[2, "ERB1007"], [5, "ERB1007"]])
+      expect(problems(source)).to eq([[2, "ERB1006"], [5, "ERB1006"]])
     end
 
     it "reports a type that isn't RBS, or that Sorbet doesn't support, and leaves the local untyped" do
@@ -46,7 +43,7 @@ RSpec.describe "typed locals" do
         "_Each" => "Sorbet doesn't support `_Each`" }.each do |rbs, reason|
         source = TYPED_CARD.sub("#: ::Widget", "#: #{rbs}")
         contracts = ErbCheck::Contracts.new(source)
-        expect(problems(source)).to eq([[2, "ERB1008"]])
+        expect(problems(source)).to eq([[2, "ERB1007"]])
         expect(contracts.problems.first.message).to include("Can't use `#{rbs}` as the type of widget: #{reason}")
         expect(contracts.typed_names).to eq(%w[compact])
       end
@@ -63,25 +60,18 @@ RSpec.describe "typed locals" do
 
     it "reports a declaration Rails reads only up to a `)` ending a line, at that line" do
       grouped = TYPED_CARD.sub("#: ::Widget", "#: (::Widget | String)")
-      expect(problems(grouped)).to eq([[2, "ERB1006"]])
+      expect(problems(grouped)).to eq([[2, "ERB1005"]])
       expect(ErbCheck::Contracts.new(grouped).problems.first.message).to include("up to the `)` ending line 2")
       # Text after the `)` keeps Rails reading; a `?` after a group, too.
       expect(problems(TYPED_CARD.sub("#: ::Widget", "#: (::Widget | String) # or its name"))).to eq([])
       expect(problems(TYPED_CARD.sub("#: ::Widget", "#: (::Widget | String)?"))).to eq([])
       # Rails' own case: a default ending in a call.
-      expect(problems("<%# locals: (\n  widget:,\n  size: Integer(\"1\")\n) -%>\n")).to eq([[3, "ERB1006"]])
+      expect(problems("<%# locals: (\n  widget:,\n  size: Integer(\"1\")\n) -%>\n")).to eq([[3, "ERB1005"]])
       # A `#:` after the last local comments out the rest of the signature Rails writes on that line.
-      expect(problems("<%# locals: (\n  widget:\n  #: ::Widget\n) -%>\n")).to eq([[3, "ERB1006"]])
+      expect(problems("<%# locals: (\n  widget:\n  #: ::Widget\n) -%>\n")).to eq([[3, "ERB1005"]])
       expect(problems("<%# locals: (widget:, compact: false) -%>\n")).to eq([])
     end
 
-    it "reports a multi-line block a Rails that reads `locals:` on one line ignores" do
-      stub_const("ErbCheck::Contracts::STRICT_LOCALS", RAILS_8_0_LOCALS)
-      contracts = ErbCheck::Contracts.new(TYPED_CARD)
-      expect(contracts.strict_locals).to be_nil
-      expect(problems(TYPED_CARD)).to eq([[1, "ERB1005"]])
-      expect(problems("<%# locals: (widget:) -%>\n")).to eq([])
-    end
   end
 
   describe "erb_check check" do
@@ -154,7 +144,7 @@ RSpec.describe "typed locals" do
         )
         expect(findings).to include(
           a_string_matching(%r{\Aapp/controllers/widgets_controller\.rb:5: Expected `Widget` but found `String\("nope"\)`.*_card\.html\.erb's locals declare \[ERB1004\]}),
-          a_string_matching(%r{\Aapp/views/widgets/_grouped\.html\.erb:2: Rails reads this `locals:` declaration only up to .* \[ERB1006\]}),
+          a_string_matching(%r{\Aapp/views/widgets/_grouped\.html\.erb:2: Rails reads this `locals:` declaration only up to .* \[ERB1005\]}),
           a_string_matching(%r{\Aapp/views/widgets/_sig\.html\.erb:2: erb_check no longer reads locals_sig.* \[ERB1003\]}),
         )
         # An untyped local takes anything, a locals_sig types nothing, and a template Rails can't compile isn't checked.
@@ -258,12 +248,5 @@ RSpec.describe "typed locals" do
       end
     end
 
-    it "converts nothing on a Rails that reads `locals:` on one line" do
-      stub_const("ErbCheck::Contracts::STRICT_LOCALS", RAILS_8_0_LOCALS)
-      with_app(convert_files) do |root|
-        _, output = run_in(root, "convert-locals", "app/views/widgets/_card.html.erb")
-        expect(output).to include("Can't convert app/views/widgets/_card.html.erb: Rails #{ActionView.version} reads `locals:` only on one line")
-      end
-    end
   end
 end

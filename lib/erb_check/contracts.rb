@@ -17,11 +17,8 @@ module ErbCheck
   # A declaration in the template wins over a `locals` in `.erbcheck.yml`'s `contracts`, which has no offset, since
   # no template bytes hold it, and no types.
   class Contracts
-    # Rails' own pattern, so a declaration counts here exactly when it counts at runtime. Rails 8.1 reads a
-    # declaration across lines; earlier versions read one line.
+    # Rails' own pattern, so a declaration counts here exactly when it counts at runtime.
     STRICT_LOCALS = ::ActionView::Template::STRICT_LOCALS_REGEX
-    # Rails 8.1's pattern, whatever Rails is installed, to notice a declaration across lines an older Rails ignores.
-    MULTILINE_LOCALS = /\#\s+locals:\s+\((.*?)\)(?=\s*-?%>|\s*$)/m
     TYPE_COMMENT = /\A#:[ \t]*(\S.*?)[ \t]*\z/
     # The way erb_check 0.4 and earlier typed locals, no longer read.
     LOCALS_SIG = /<%#\s+locals_sig:\s+(.*?)\s*-?%>/m
@@ -39,11 +36,6 @@ module ErbCheck
     TypeComment = Data.define(:rbs, :param, :pieces, :error)
 
     attr_reader :source
-
-    # Whether the installed Rails reads a `locals:` declaration across lines, as typed locals need.
-    def self.multiline?
-      STRICT_LOCALS.source == MULTILINE_LOCALS.source
-    end
 
     def initialize(source, external: nil)
       @source = source.b
@@ -91,13 +83,8 @@ module ErbCheck
                             message: "erb_check no longer reads locals_sig; run `erb_check convert-locals --write` to " \
                                      "move its types into `locals:`")
       end
-      if (line = unread_locals_line)
-        list << Problem.new(line:, code: "ERB1005",
-                            message: "Rails #{::ActionView.version} reads `locals:` only on one line, so it doesn't enforce " \
-                                     "these locals; Rails 8.1 reads them across lines")
-      end
       if (line = uncompilable_locals_line)
-        return list << Problem.new(line:, code: "ERB1006",
+        return list << Problem.new(line:, code: "ERB1005",
                                    message: "Rails reads this `locals:` declaration only up to the `)` ending line #{line} " \
                                             "and can't compile it, so the template raises when rendered; don't end a line " \
                                             "inside it with `)`, and put each `#:` comment above its local")
@@ -106,10 +93,10 @@ module ErbCheck
       type_comments.each do |comment|
         line = line_of(comment.rbs.offset)
         if !comment.param
-          list << Problem.new(line:, code: "ERB1007",
+          list << Problem.new(line:, code: "ERB1006",
                               message: "This `#:` comment types no local; put it on the line directly above the local it types")
         elsif comment.error
-          list << Problem.new(line:, code: "ERB1008", message: "Can't use `#{comment.rbs.text}` as the type of #{comment.param}: #{comment.error}")
+          list << Problem.new(line:, code: "ERB1007", message: "Can't use `#{comment.rbs.text}` as the type of #{comment.param}: #{comment.error}")
         end
       end
       list
@@ -136,14 +123,6 @@ module ErbCheck
     end
 
     private
-
-    # The line of a multi-line `locals:` declaration the installed Rails doesn't read.
-    def unread_locals_line
-      return if @source.match?(STRICT_LOCALS)
-
-      match = @source.match(MULTILINE_LOCALS)
-      line_of(match.begin(0)) if match && match[1].include?("\n")
-    end
 
     # Each `#:` comment in the template's `locals:` declaration. A comment types the local on the line directly
     # below it, when it's alone on its line.

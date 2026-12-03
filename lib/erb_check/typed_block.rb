@@ -15,7 +15,6 @@ module ErbCheck
     # line removed. Whatever follows the declaration, a blank line included, is left as it was.
     def self.rewrite(source, types)
       source = source.b
-      return refused("Rails #{::ActionView.version} reads `locals:` only on one line") unless Contracts.multiline?
       return refused("its `locals:` has `#:` types already") if Contracts.new(source).typed?
 
       source = without_locals_sig(source)

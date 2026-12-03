@@ -21,13 +21,13 @@
   (`--top N`, 20 by default), so you know which sigs to add first.
 - A string or symbol literal whose value holds parentheses now widens to `String` or `Symbol` instead of
   leaving the ivar untyped.
+- Breaking: erb_check supports Rails 8.1 and later only (`actionpack`/`actionview` `>= 8.1, < 9`).
 - Breaking: locals are typed in RBS, in a `#:` comment directly above each local inside Rails' own `locals:`
   declaration, and erb_check no longer reads `locals_sig`. A `locals_sig` line is reported (ERB1003); run
   `erb_check convert-locals --write` to move its types into `locals:`. Types translate to Sorbet as Sorbet's RBS
-  comments do, and an error in one points at it. This needs Rails 8.1, which reads `locals:` across lines. New
-  errors: ERB1005 for a multi-line `locals:` a Rails before 8.1 ignores, ERB1006 for a declaration Rails reads only
-  up to a `)` ending a line and can't compile, ERB1007 for a `#:` comment that types no local, and ERB1008 for a
-  type that isn't RBS or that Sorbet doesn't support. `suggest-sigs` is now `suggest-types`, prints and writes RBS.
+  comments do, and an error in one points at it. New errors: ERB1005 for a declaration Rails reads only up to a
+  `)` ending a line and can't compile, ERB1006 for a `#:` comment that types no local, and ERB1007 for a type that
+  isn't RBS or that Sorbet doesn't support. `suggest-sigs` is now `suggest-types`, prints and writes RBS.
   `.erbcheck.yml` contracts take `locals` only, and refuse `locals_sig`. erb_check now depends on the rbs gem.
 
 ## 0.4.1 (2026-12-02)

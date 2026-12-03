@@ -3,7 +3,7 @@
 require "spec_helper"
 
 RSpec.describe ErbCheck::Contracts do
-  it "reads strict locals with Rails' own pattern", :installed_rails do
+  it "reads strict locals with Rails' own pattern" do
     expect(described_class::STRICT_LOCALS.source).to eq(ActionView::Template::STRICT_LOCALS_REGEX.source)
   end
 

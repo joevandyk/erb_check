@@ -133,15 +133,6 @@ RSpec.describe "erb_check suggest-types" do
     end
   end
 
-  it "with --write on a Rails that reads `locals:` on one line, writes nothing and says why" do
-    stub_const("ErbCheck::Contracts::STRICT_LOCALS", /\#\s+locals:\s+\((.*)\)/)
-    with_suggest_app do |root|
-      _, output = run_in(root, "suggest-types", "--write")
-      expect(output).to include("Not written to app/views/widgets/_pair.html.erb: Rails #{ActionView.version} reads `locals:` only on one line",
-                                "Wrote types into 0 templates.")
-      expect(File.read(File.join(root, "app/views/widgets/_pair.html.erb"))).to eq(suggest_files["app/views/widgets/_pair.html.erb"])
-    end
-  end
 
   it "limits suggestions to the paths, directories or globs given" do
     with_suggest_app do |root|

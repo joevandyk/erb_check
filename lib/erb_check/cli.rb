@@ -191,8 +191,9 @@ module ErbCheck
       untyped = compiler.untyped_assignments
       top = @argv.index("--top") ? @argv[@argv.index("--top") + 1].to_i : 20
       @out.puts "Untyped assignments behind ivar reads, by the reads they leave untyped (#{[top, untyped.size].min} of #{untyped.size}):"
-      untyped.first(top).each do |(file, line, value), n|
-        @out.puts "  #{n.to_s.rjust(5)}  #{file}:#{line}  #{value.lines.first.strip[0, 80]}"
+      untyped.first(top).each do |(file, lines, value), n|
+        more = lines.size > 1 ? " (and #{count(lines.size - 1, 'more line')})" : ""
+        @out.puts "  #{n.to_s.rjust(5)}  #{file}:#{lines.first}#{more}  #{value.lines.first.strip[0, 80]}"
       end
       @out.puts "No caller found, checked as their directory's controller: #{uncalled}"
       unresolved = compiler.graph.unresolved.map { |u| [u.caller.delete_prefix("#{@config.app_root}/"), u.reason] }.uniq

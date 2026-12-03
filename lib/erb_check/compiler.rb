@@ -87,18 +87,22 @@ module ErbCheck
 
     # Ruby edits can change both callback execution and Sorbet's return types. The editor cannot boot
     # a fresh snapshot of unsaved Ruby, so withdraw these facts until the snapshot is next refreshed.
-    # Each untyped assignment the controllers ran, with how many template ivar reads it leaves untyped:
-    # [[file, line, value], reads], most first. A read counts once per program, as `ivar_coverage` counts it.
+    # The assignments Sorbet couldn't type that the controllers ran, with how many template ivar reads they leave
+    # untyped: [[file, lines, value], reads], most first. The same value assigned on several lines of a file is one
+    # entry. A read counts once per program, as `ivar_coverage` counts it.
     def untyped_assignments
       return [] unless @ivar_flow
 
       counts = Hash.new(0)
+      lines = Hash.new { |h, k| h[k] = Set.new }
       @ivar_coverage.each_value do |program|
         program["read_names"].reject { |name| program["types"].key?(name) }.each do |name|
-          program["controllers"].flat_map { |c| @ivar_flow.untyped_writes.fetch([c, name], []).to_a }.uniq.each { |site| counts[site] += 1 }
+          sites = program["controllers"].flat_map { |c| @ivar_flow.untyped_writes.fetch([c, name], []).to_a }
+          sites.each { |file, line, value| lines[[file, value]] << line }
+          sites.map { |file, _, value| [file, value] }.uniq.each { |key| counts[key] += 1 }
         end
       end
-      counts.sort_by { |site, n| [-n, site] }
+      counts.map { |(file, value), n| [[file, lines[[file, value]].sort, value], n] }.sort_by { |(file, ls, _), n| [-n, file, ls] }
     end
 
     def forget_ivar_types

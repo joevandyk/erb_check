@@ -643,6 +643,9 @@ RSpec.describe "controller ivars" do
         class IvarOrdersController < ActionController::Base
           def show; @order = Order.new; @title = Order.new; end
           def edit; @order = Order.new; end
+          private
+          # Renders that can't render the layout don't hold it back.
+          def oops; render json: {}, status: 422; render "ivar_orders/show", layout: false; render partial: "ivar_orders/other"; end
         end
       RUBY
       "IvarPlainController" => <<~RUBY,
@@ -658,7 +661,7 @@ RSpec.describe "controller ivars" do
       "ivar_orders/show" => "<p>show</p>\n", "ivar_orders/edit" => "<p>edit</p>\n", "ivar_plain/show" => "<p>show</p>\n",
       "layouts/ivar_orders" => "<%= @order.totl %>\n<%= @title.totl %>\n<%= render 'ivar_orders/nav' %>\n",
       "layouts/ivar_plain" => "<%= @order.totl %>\n",
-      "ivar_orders/_nav" => "<%= @order.totl %>\n",
+      "ivar_orders/_nav" => "<%= @order.totl %>\n", "ivar_orders/_other" => "<p>other</p>\n",
     }
     flow_app(controllers, views) do |root, data|
       diagnostics, _, compiler, output = check(root, data)
@@ -677,20 +680,28 @@ RSpec.describe "controller ivars" do
           @order = mystery
           @count = mystery
           @typed = Order.new
+          @other = Order.new
+          @other = Other.new.total.then { 1 }
+          @read = @typed.total.to_s
+        end
+        def edit
+          @order = mystery
         end
       end
     RUBY
-    views = { "ivar_orders/show" => "<%= @order %> <%= @order %> <%= @count %> <%= @typed %>\n" }
+    # @other's value isn't asked about (a block), nor @read's (it reads an ivar): no sig would type them.
+    views = { "ivar_orders/show" => "<%= @order %> <%= @order %> <%= @count %> <%= @typed %> <%= @other %> <%= @read %>\n",
+              "ivar_orders/edit" => "<%= @order %>\n" }
     flow_app(controllers, views) do |root, data|
       _, _, compiler, = check(root, data)
       file = "app/controllers/IvarOrdersController.rb"
-      expect(compiler.untyped_assignments).to eq([[[file, 4, "mystery"], 2], [[file, 5, "mystery"], 1]])
+      expect(compiler.untyped_assignments).to eq([[[file, [4, 5, 12], "mystery"], 4]])
       File.write(File.join(root, ".erbcheck.yml"), YAML.dump("roots" => %w[app/views], "route_helper_modules" => [],
                                                              "sorbet" => [sorbet_binary, "--no-config", "--silence-dev-message", "--dir", "."]))
       out = StringIO.new
       ErbCheck::CLI.new(["report", "--top", "1", "--app", root], out:).run
-      expect(out.string).to include("Untyped assignments behind ivar reads, by the reads they leave untyped (1 of 2):\n" \
-                                    "      2  #{file}:4  mystery\n")
+      expect(out.string).to include("Untyped assignments behind ivar reads, by the reads they leave untyped (1 of 1):\n" \
+                                    "      4  #{file}:4 (and 2 more lines)  mystery\n")
     end
   end
 end

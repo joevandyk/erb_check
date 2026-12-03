@@ -19,7 +19,8 @@ module ErbCheck
       sign_in sign_out sign_out_all_scopes bypass_sign_in
     ].to_set.freeze
 
-    # Assignments the flow ran whose value Sorbet couldn't type: { [controller, ivar] => Set of [file, line, value] }.
+    # Assignments the flow ran whose value Sorbet was asked about and couldn't type:
+    # { [controller, ivar] => Set of [file, line, value] }.
     attr_reader :untyped_writes
 
     # `view_writes` are the ivars a template or view helper may write, which a partial or layout can't take from
@@ -34,7 +35,9 @@ module ErbCheck
       @untyped_writes = Hash.new { |h, k| h[k] = Set.new }
       @valid = @graph.rendering_controllers.filter_map { |name| @controllers[name] }.select { |c| fresh?(c["ivar_flow"]) }
       files = @valid.flat_map { |c| c["ivar_flow"]["sources"].keys }.uniq
-      @types = IvarTypes.new(config, files).types
+      probe = IvarTypes.new(config, files)
+      @types = probe.types
+      @probed = probe.probed
       @valid.each { |controller| analyze(controller) }
     end
 
@@ -82,11 +85,22 @@ module ErbCheck
         found = true
         walk(Prism.parse_file(@config.path(file)).value) do |n|
           next unless n.is_a?(Prism::CallNode) && %i[render render_to_string].include?(n.name) &&
-                      (n.receiver.nil? || n.receiver.is_a?(Prism::SelfNode))
+                      (n.receiver.nil? || n.receiver.is_a?(Prism::SelfNode)) && layout?(n)
 
           found &&= @records.key?([name, "#{@config.path(file)}:#{n.location.start_line}"])
         end
         found
+      end
+    end
+
+    # Whether a controller's render can render a layout: not a partial, data or text, nor `layout: false`.
+    def layout?(call)
+      options = (call.arguments&.arguments || []).select { |arg| arg.is_a?(Prism::KeywordHashNode) }.flat_map(&:elements)
+      options.none? do |el|
+        next false unless el.is_a?(Prism::AssocNode) && el.key.is_a?(Prism::SymbolNode)
+
+        key = el.key.unescaped
+        %w[partial json xml plain body html js].include?(key) || (key == "layout" && el.value.is_a?(Prism::FalseNode))
       end
     end
 
@@ -214,8 +228,9 @@ module ErbCheck
         execute(node.value, active).map do |s|
           next s if s.returned
 
-          value = @types[[@file, node.location.start_offset]]
-          @untyped_writes[[@controller["name"], node.name.to_s]] << [@file, node.location.start_line, node.value.slice] unless value
+          site = [@file, node.location.start_offset]
+          value = @types[site]
+          @untyped_writes[[@controller["name"], node.name.to_s]] << [@file, node.location.start_line, node.value.slice] if !value && @probed.include?(site)
           state(s.values.merge(node.name.to_s => value), s.rendered, s.returned)
         end
       when Prism::IfNode, Prism::UnlessNode

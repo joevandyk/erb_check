@@ -102,6 +102,9 @@ ROWS = [
   ("ivars set by name ignored", G+"compiler.rb", '      return if (@sources.values + helpers).any? { |source| source.include?("instance_variable_set") }\n', "", 1),
   ("layout typed past an unrun render", G+"ivar_flow.rb", 'found &&= @records.key?([name, "#{@config.path(file)}:#{n.location.start_line}"])', "found &&= true", 1),
   ("untyped assignments not ranked", G+"ivar_flow.rb", '          @untyped_writes[[@controller["name"], node.name.to_s]] << [@file, node.location.start_line, node.value.slice] unless value\n', "", 1),
+  ("layoutless renders hold back the layout", G+"ivar_flow.rb", "(n.receiver.nil? || n.receiver.is_a?(Prism::SelfNode)) && layout?(n)", "(n.receiver.nil? || n.receiver.is_a?(Prism::SelfNode))", 1),
+  ("unprobed values ranked", G+"ivar_flow.rb", "if !value && @probed.include?(site)", "unless value", 1),
+  ("same value on several lines counted apart", G+"compiler.rb", "sites.map { |file, _, value| [file, value] }.uniq.each { |key| counts[key] += 1 }", "sites.map { |file, line, value| [file, value, line] }.uniq.each { |file, value, _| counts[[file, value]] += 1 }", 1),
 ]
 only = sys.argv[1:]
 missed = []

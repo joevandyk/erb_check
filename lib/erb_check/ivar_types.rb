@@ -20,7 +20,10 @@ module ErbCheck
         parsed = Prism.parse(File.binread(@config.path(path)))
         next unless parsed.success?
 
-        found[path] = assignments(parsed.value).map { |node| [[path, node.location.start_offset], node.value] }
+        # A `T.let` is asked about as the whole assignment, which Sorbet still reads as the ivar's declaration.
+        found[path] = assignments(parsed.value).map do |node|
+          [[path, node.location.start_offset], declared?(node.value) ? node : node.value]
+        end
         @probed.merge(found[path].map(&:first))
       end
       TypeProbe.new(@config, "ivar_probes").types(sites)

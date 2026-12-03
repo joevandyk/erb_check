@@ -92,7 +92,7 @@ ROWS = [
   ("untyped caller ignored", G+"suggest_sigs.rb", 'next notes << "#{param.name} left out: no type at #{listed(untyped)}" if untyped.any?', "found = found.transform_values(&:compact).reject { |_, t| t.empty? } if untyped.any?", 1),
   ("callers' values not revealed", G+"compiler.rb", '          next [offset, length, "T.reveal_type("]', "          next", 1),
   ("Ruby callers ignored", G+"suggest_sigs.rb", "@compiler.graph.ruby_arguments.each", "[].each", 1),
-  ("trim style ignored", G+"suggest_sigs.rb", 'trim = source[close - 1] == "-" ? "-" : ""', 'trim = ""', 1),
+  ("trim style ignored", G+"suggest_sigs.rb", 'trim = source.byteslice(close - 1, 1) == "-" ? "-" : ""', 'trim = ""', 1),
   ("typed locals first in the sig", G+"compiler.rb", "(names | types.keys).each do |name|", "(types.keys | names).each do |name|", 1),
   ("Ruby callers' values not checked", G+"compiler.rb", "      @findings.concat(ruby_value_findings)\n", "", 1),
   ("helper renders not followed", G+"render_graph.rb", "          yield call, namespace, users.empty? ? nil : users, true, where", "          yield call, namespace, nil, true, where", 1),

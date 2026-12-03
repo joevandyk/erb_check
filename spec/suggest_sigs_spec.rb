@@ -135,7 +135,9 @@ RSpec.describe "erb_check suggest-sigs" do
       expect(File.read(File.join(root, "app/views/widgets/_pair.html.erb"))).to eq(
         "  <%# locals: (left:, right:) %>\n  <%# locals_sig: sig { params(left: ::Widget).void } %>\n<p><%= left.count %></p>\n",
       )
-      expect(File.read(File.join(root, "app/views/widgets/_card.html.erb")).lines[1]).to start_with("<%# locals_sig: sig { params(widget: ::Widget")
+      expect(File.read(File.join(root, "app/views/widgets/_card.html.erb")).lines[1]).to eq(
+        "<%# locals_sig: sig { params(widget: ::Widget, note: T.nilable(::String), size: T.nilable(::Integer)).void } -%>\n",
+      )
       _, output = run_in(root, "check")
       expect(output).to include("0 template errors"), output
     end

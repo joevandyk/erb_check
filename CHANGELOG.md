@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.1 (2026-12-02)
 
 - A template checked in several contexts no longer reports code as unreachable (7006), or `&.` as needless (7034),
   when another context runs it; both are still reported when every context agrees.

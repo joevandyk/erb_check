@@ -785,7 +785,8 @@ RSpec.describe "controller ivars" do
       class IvarOrdersController < ActionController::Base
         def show
           @source = Order.new
-          @declared = T.let(@source.only_order, Order)
+          # A value the probe skips without T.let: it reads an ivar inside a block.
+          @declared = T.let([1].map { @source.only_order }.first, Order)
           @maybe = T.let(params[:id], T.nilable(Order))
           @undeclared = @source.only_order
         end

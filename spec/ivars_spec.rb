@@ -168,7 +168,15 @@ RSpec.describe "controller ivars" do
     RUBY
     view = "<%= [@total, @chain, @safe_total, @from_unknown, @in_block, @rewritten] %>\n<%= @chain.nope %>\n"
     flow_app(controllers, "ivar_orders/show" => view) do |root, data|
+      probes = 0
+      allow(Open3).to receive(:capture2e).and_wrap_original do |original, *args, **options|
+        probes += 1 if args.any? { |arg| arg.to_s.include?("/ivar_probes/") }
+        original.call(*args, **options)
+      end
       diagnostics, _, compiler, output = check(root, data)
+      # One Sorbet run per pass, each checking the types the pass before found; `::Integer`, checked by the second
+      # run, needs no run of its own after the last.
+      expect(probes).to eq(3)
       expect(diagnostics.map { |d| [d.line, d.message] }).to eq([[2, "Method `nope` does not exist on `Integer`"]]), output
       types = inferred(compiler, "ivar_orders/show").first
       expect(types).to include("@total" => "::Integer", "@chain" => "::Integer", "@safe_total" => "T.nilable(::Integer)")
@@ -634,12 +642,17 @@ RSpec.describe "controller ivars" do
           def total; 1; end
         end
         private_constant :Hidden
-        def show; @order = Hidden.new; end
+        def show
+          @order = Hidden.new
+          @total = @order.total
+        end
       end
     RUBY
-    flow_app(controllers, "ivar_orders/show" => "<%= @order.total %>") do |root, data|
-      diagnostics, _, _, output = check(root, data)
+    flow_app(controllers, "ivar_orders/show" => "<%= @order.total %>\n<%= @total.nope %>") do |root, data|
+      diagnostics, _, compiler, output = check(root, data)
       expect(diagnostics).to be_empty, output
+      # Nor does a value typed from it on a later pass keep that type.
+      expect(inferred(compiler, "ivar_orders/show")).to eq([{}])
     end
   end
 

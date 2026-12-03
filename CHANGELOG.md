@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 (2026-12-02)
 
 - More controller ivars get types: values built from locals, conditionals, blocks and `begin`/`rescue`, and values
   that read another ivar, typed from that ivar's type on each path that reaches them.

@@ -70,6 +70,8 @@ ROWS = [
   ("ivar read in a block typed", G+"ivar_types.rb", "      return false if in_block && node.is_a?(Prism::InstanceVariableReadNode)\n", "", 1),
   ("ivar rewritten by its value typed", G+"ivar_flow.rb", "        reads = nil if reads&.any? && !((found = effects(node.value)) && (found.last & reads).empty?)\n", "", 1),
   ("one ivar probe pass", G+"ivar_flow.rb", "    PASSES = 3\n", "    PASSES = 1\n", 1),
+  ("new ivar types not re-analyzed", G+"ivar_flow.rb", '        @valid.select { |c| @requests[c["name"]].intersect?(typed) }.each { |c| analyze(c) }\n', "", 1),
+  ("single state keeps unknown values", G+"ivar_flow.rb", "      return states if states.size < 2 && states.none? { |s| s.values.value?(nil) }\n", "      return states if states.size < 2\n", 1),
   ("dead code reported per context", G+"diagnostics.rb", "      return false unless NEEDLESS.include?(diagnostic.code)\n", "      return false\n", 1),
   ("code dead everywhere dropped", G+"diagnostics.rb", "      programs.positive? && programs < @programs[diagnostic.path]\n", "      true\n", 1),
   ("editor shows dead code per context", G+"lsp.rb", '        Diagnostics::NEEDLESS.include?(d["code"].to_s) &&\n', "        false &&\n", 1),

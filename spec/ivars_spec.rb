@@ -176,6 +176,23 @@ RSpec.describe "controller ivars" do
     end
   end
 
+  it "keeps an unknown value unknown through a guard on it" do
+    controllers = { "IvarOrdersController" => <<~RUBY }
+      class IvarOrdersController < ActionController::Base
+        def show
+          @order = mystery
+          return redirect_to("/") unless @order
+          @other = Other.new
+        end
+      end
+    RUBY
+    flow_app(controllers, "ivar_orders/show" => "<%= @order.totl %>\n<%= @other.totl %>\n") do |root, data|
+      diagnostics, _, compiler, output = check(root, data)
+      expect(diagnostics.map { |d| [d.line, d.message] }).to eq([[2, "Method `totl` does not exist on `Other`"]]), output
+      expect(inferred(compiler, "ivar_orders/show").first).to eq("@other" => "::Other")
+    end
+  end
+
   it "uses inherited actions and Rails' ordered callbacks, only/except and skips" do
     controllers = {
       "IvarParentController" => <<~RUBY,

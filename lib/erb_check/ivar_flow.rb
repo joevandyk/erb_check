@@ -49,16 +49,31 @@ module ErbCheck
       files = @valid.flat_map { |c| c["ivar_flow"]["sources"].keys }.uniq
       @probe = IvarTypes.new(config, files)
       @types = @probe.types
+      @records = Hash.new { |h, k| h[k] = [] }
+      @written = Hash.new { |h, k| h[k] = [] } # beside each record, what its state may have written
+      @untyped_writes = Hash.new { |h, k| h[k] = Set.new }
+      # controller name => { [file, offset, env] its analysis looked up and didn't find => the assignment }
+      @requests = {}
       @asked = Set.new
+      @valid.each { |controller| analyze(controller) }
+      # A controller's analysis reads only its own code and the types, so after a pass only the controllers that
+      # looked up a newly typed value can change. The others only learn which of their lookups Sorbet couldn't type.
       PASSES.times do
-        analyze_all
-        @requests -= @asked
-        break if @requests.empty?
+        pending = @requests.values.flat_map(&:keys).to_set - @asked
+        break if pending.empty?
 
-        @asked.merge(@requests)
-        @types.merge!(@probe.types_with(@requests.to_a))
+        @asked.merge(pending)
+        found = @probe.types_with(pending.to_a)
+        @types.merge!(found)
+        @valid.each do |controller|
+          answered = @requests[controller["name"]].slice(*pending)
+          if answered.keys.any? { |key| found.key?(key) }
+            analyze(controller)
+          else
+            answered.each_value { |ivar, write| @untyped_writes[[controller["name"], ivar]] << write }
+          end
+        end
       end
-      analyze_all unless @requests.empty?
     end
 
     # A graph edge without a modeled execution is unknown, even if another action sets the ivar. A template
@@ -172,18 +187,15 @@ module ErbCheck
       end
     end
 
-    def analyze_all
-      @records = Hash.new { |h, k| h[k] = [] }
-      @written = Hash.new { |h, k| h[k] = [] } # beside each record, what its state may have written
-      @untyped_writes = Hash.new { |h, k| h[k] = Set.new }
-      @requests = Set.new
-      @valid.each { |controller| analyze(controller) }
-    end
-
     def analyze(controller)
       @controller = controller
       @metadata = controller.fetch("ivar_flow")
       @memo = {}
+      @effects = Hash.new { |h, k| h[k] = {}.compare_by_identity }
+      @assignments = {}
+      name = controller["name"]
+      [@records, @written, @untyped_writes].each { |found| found.delete_if { |(owner, _), _| owner == name } }
+      @requests[name] = {}
       controller["actions"].each do |action|
         @stack = []
         implicit = [controller["name"], "#{controller['name']}##{action}"]
@@ -370,12 +382,13 @@ module ErbCheck
         return if env.any? { |_, type| type.nil? }
 
         key = [@file, node.location.start_offset, env]
-        @requests << key unless @types.key?(key) || @asked.include?(key)
+      end
+      write = [@file, node.location.start_line, node.value.slice]
+      unless @types.key?(key) || @asked.include?(key) || reads.empty?
+        @requests[@controller["name"]][key] ||= [node.name.to_s, write]
       end
       type = @types[key]
-      if type.nil? && (reads.empty? || @asked.include?(key))
-        @untyped_writes[[@controller["name"], node.name.to_s]] << [@file, node.location.start_line, node.value.slice]
-      end
+      @untyped_writes[[@controller["name"], node.name.to_s]] << write if type.nil? && (reads.empty? || @asked.include?(key))
       type
     end
 
@@ -545,7 +558,10 @@ module ErbCheck
     end
 
     # Ivars a node may read and write, itself or through app methods it calls; nil when unbounded.
-    def effects(node, seen = Set.new, method = @stack.last)
+    def effects(node, seen = nil, method = @stack.last)
+      # The same for every call within one controller, which re-reads the same values and conditions on every path.
+      return (@effects[method][node] ||= [effects(node, Set.new, method)]).first if seen.nil?
+
       reads, writes = Set.new, Set.new
       harmless_self = {}.compare_by_identity
       walk(node) do |n|
@@ -621,6 +637,10 @@ module ErbCheck
 
     # The values a method assigns to a local; a multiple assignment's whole right-hand side.
     def assignments(method, name)
+      @assignments[[method, name]] ||= local_values(method, name)
+    end
+
+    def local_values(method, name)
       found = definition(method)&.last
       return [] unless found
 
@@ -659,6 +679,9 @@ module ErbCheck
     end
 
     def merge(states)
+      # One state merges to itself unless it holds an unknown value, which joining drops.
+      return states if states.size < 2 && states.none? { |s| s.values.value?(nil) }
+
       states.group_by { |s| [s.rendered, s.returned] }.map do |(rendered, returned), group|
         written = group.map(&:written).reduce { |a, b| a == ALL || b == ALL ? ALL : a | b }
         state(join_values(group.map(&:values)), rendered, returned, written)

@@ -14,6 +14,7 @@ module ErbCheck
     def initialize(config, dir_name)
       @config = config
       @dir = config.output_path(dir_name)
+      @usable = {} # type expression => whether Sorbet accepted it, for every expression this probe has checked
     end
 
     # `sites` is { app-relative path => [[key, value node, text], ...] }, the nodes parsed from the file as it is on
@@ -55,17 +56,19 @@ module ErbCheck
     # The types Sorbet accepts outside the scope they came from. A valid display type may still name a private
     # constant or omit generic arguments.
     def usable(types)
-      return [] if types.empty?
-
-      FileUtils.mkdir_p(@dir)
-      file = File.join(@dir, "types.rb")
-      File.write(file, "# typed: true\n" + types.map { |type| "T.let(T.unsafe(nil), #{type})\n" }.join)
-      output, = Open3.capture2e(*@config.sorbet, file, "--no-error-count", chdir: @config.app_root)
-      rejected = output.each_line.filter_map do |line|
-        match = line.match(/\A(.+\.rb):(\d+): /)
-        match[2].to_i - 2 if match && File.expand_path(match[1], @config.app_root) == file
+      fresh = types.uniq.reject { |type| @usable.key?(type) }
+      if fresh.any?
+        FileUtils.mkdir_p(@dir)
+        file = File.join(@dir, "types.rb")
+        File.write(file, "# typed: true\n" + fresh.map { |type| "T.let(T.unsafe(nil), #{type})\n" }.join)
+        output, = Open3.capture2e(*@config.sorbet, file, "--no-error-count", chdir: @config.app_root)
+        rejected = output.each_line.filter_map do |line|
+          match = line.match(/\A(.+\.rb):(\d+): /)
+          match[2].to_i - 2 if match && File.expand_path(match[1], @config.app_root) == file
+        end
+        fresh.each_with_index { |type, index| @usable[type] = !rejected.include?(index) }
       end
-      types.each_with_index.filter_map { |type, index| type unless rejected.include?(index) }
+      types.select { |type| @usable[type] }
     ensure
       FileUtils.rm_rf(@dir)
     end

@@ -55,7 +55,7 @@ RSpec.describe "typed locals blocks" do
       expect(ErbCheck::Contracts.new(nilable).problems.first.message).to include("up to the `)` ending line 2")
       # Text after the `)` keeps Rails reading, and so does a call in the middle of a line.
       expect(problems(TYPED_CARD.sub("#: ::Widget", "#: T.nilable(::Widget) # nil for guests"))).to eq([])
-      # A `#:` after the last local comments out the `, &_` Rails appends.
+      # A `#:` after the last local comments out the rest of the signature Rails writes on that line.
       expect(problems("<%# locals: (\n  widget:\n  #: ::Widget\n) -%>\n")).to eq([[3, "ERB1007"]])
       expect(problems("<%# locals: (widget:, compact: false) -%>\n")).to eq([])
     end
@@ -161,6 +161,7 @@ RSpec.describe "typed locals blocks" do
         "app/views/widgets/_nilable.html.erb" => "<%# locals: (widget:) -%>\n<%# locals_sig: sig { params(widget: T.nilable(::Widget)).void } -%>\n",
         "app/views/widgets/_malformed.html.erb" => "<%# locals: (widget:) -%>\n<%# locals_sig: widget: ::Widget %>\n",
         "app/views/widgets/_untouched.html.erb" => "<%# locals: (widget:) -%>\n",
+        "app/views/widgets/_both.html.erb" => "#{TYPED_CARD}<%# locals_sig: sig { params(widget: ::Widget).void } %>\n",
       }
     end
 
@@ -187,7 +188,8 @@ RSpec.describe "typed locals blocks" do
         DIFF
         expect(output).to include("Can't convert app/views/widgets/_nilable.html.erb: Rails 8.1 stops reading `locals:` at a `)` ending a line, as the type of widget would")
         expect(output).to include("Can't convert app/views/widgets/_malformed.html.erb: its locals_sig isn't `sig { params(...).void }`")
-        expect(output).to include("2 templates to convert; 2 can't be")
+        expect(output).to include("Can't convert app/views/widgets/_both.html.erb: it types its locals in `locals:` already")
+        expect(output).to include("2 templates to convert; 3 can't be")
         expect(File.read(File.join(root, "app/views/widgets/_card.html.erb"))).to eq(SIG_CARD)
       end
     end

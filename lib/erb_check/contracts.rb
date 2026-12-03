@@ -156,12 +156,11 @@ module ErbCheck
     end
 
     # The line where Rails stops reading a `locals:` declaration whose method signature Rails then can't compile.
-    # Rails strips the declaration's trailing space and appends `, &_` (unless it takes a block) on the same line.
+    # Rails strips the declaration's trailing space and continues the signature on the same line.
     def uncompilable_locals_line
       match = @source.match(STRICT_LOCALS) or return
       text = match[1].rstrip
-      text = "**nil" if text.empty?
-      return if Prism.parse("def x(#{text.include?('&') ? text : "#{text}, &_"}); end").success?
+      return if Prism.parse("def x(#{text}); end").success?
 
       line_of(match.begin(1) + text.bytesize)
     end

@@ -54,6 +54,7 @@ RSpec.describe "erb_check suggest-sigs" do
       "app/views/widgets/_loose.html.erb" => "<%# locals: (thing:) -%>\n<%= thing %>\n",
       "app/views/widgets/_typed.html.erb" => "<%# locals: (widget:) -%>\n<%# locals_sig: sig { params(widget: ::Widget).void } %>\n",
       "app/views/widgets/_secret.html.erb" => "<%# locals: (hidden:) -%>\n<%= hidden %>\n",
+      "app/views/widgets/_blocked.html.erb" => "<%# locals: (\n  #: ::Widget\n  widget:\n) -%>\n",
     }
   end
 
@@ -79,6 +80,7 @@ RSpec.describe "erb_check suggest-sigs" do
   end
 
   it "suggests types for each partial's locals from the types every caller passes, saying which locals it left out" do
+    stub_const("ErbCheck::Contracts::STRICT_LOCALS", ErbCheck::Contracts::MULTILINE_LOCALS)
     with_suggest_app do |root|
       status, output = run_in(root, "suggest-sigs")
       expect(status).to eq(0), output
@@ -94,7 +96,7 @@ RSpec.describe "erb_check suggest-sigs" do
         "app/views/widgets/_secret.html.erb:1: no types",
         "  hidden left out: its callers' type ::Secret::Hidden can't be named outside them",
       ]), output
-      # _typed has a locals_sig already.
+      # _typed has a locals_sig already, and _blocked a typed block.
       expect(output).to include("2 templates get types; 2 with strict locals and no types get none")
       expect(Dir.glob("sorbet/erb_check/suggest*", base: root)).to be_empty
       expect(File.read(File.join(root, "app/views/widgets/_card.html.erb"))).to eq(suggest_files["app/views/widgets/_card.html.erb"])
@@ -125,7 +127,8 @@ RSpec.describe "erb_check suggest-sigs" do
 
   it "with --write on a Rails that reads `locals:` on one line, inserts a locals_sig after each partial's locals line" do
     stub_const("ErbCheck::Contracts::STRICT_LOCALS", /\#\s+locals:\s+\((.*)\)/)
-    with_suggest_app do |root|
+    # That Rails ignores a typed block, which `check` reports.
+    with_suggest_app(suggest_files.except("app/views/widgets/_blocked.html.erb")) do |root|
       status, output = run_in(root, "suggest-sigs", "--write")
       expect(status).to eq(0), output
       expect(output).to include("Wrote types into 2 templates.")

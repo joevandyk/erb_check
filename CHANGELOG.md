@@ -21,6 +21,13 @@
   (`--top N`, 20 by default), so you know which sigs to add first.
 - A string or symbol literal whose value holds parentheses now widens to `String` or `Symbol` instead of
   leaving the ivar untyped.
+- Locals can be typed inside Rails' own `locals:` declaration, with a `#:` comment holding each local's Sorbet type
+  on the line directly above it. It's the recommended form, and needs Rails 8.1; `locals_sig` is still read.
+  New errors: ERB1005 for a template typed both ways, ERB1006 for a multi-line `locals:` a Rails before 8.1
+  ignores, ERB1007 for a declaration Rails reads only up to a `)` ending a line and can't compile, and ERB1008 for
+  a `#:` comment that types no local. `erb_check convert-locals [--write] [paths]` moves each `locals_sig` into its
+  template's `locals:`, and `suggest-sigs --write` writes the new form. `suggest-sigs` prints each template's types
+  as `name: Type` instead of a `locals_sig` line.
 
 ## 0.4.1 (2026-12-02)
 

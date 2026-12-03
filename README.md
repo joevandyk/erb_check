@@ -20,10 +20,9 @@ app/controllers/orders_controller.rb:40: Renders app/views/orders/_card.html.erb
   erb_check follows your literal `render` calls the way Rails resolves them, so a partial rendered by
   two controllers is checked against both, and a helper only one of them has is an error in the other.
 - **Strict locals as keyword arguments.** `<%# locals: (order:, compact: false) -%>` becomes the
-  method's parameters. Add `<%# locals_sig: sig { params(order: ::Order, compact: T::Boolean).void } %>`,
-  the form sorbet_erb and sorbet_view read too, and Sorbet checks their types (any other form is ERB1003). A literal `render` that omits a required local, or passes one the template doesn't
-  declare, is reported at the call. Each value it passes is checked against the partial's `locals_sig` where
-  the value is written: in a template as a Sorbet error there, in a controller or helper as ERB1004 at its line.
+  method's parameters, and their types are Sorbet's ([Typing locals](#typing-locals)). A literal `render` that
+  omits a required local, or passes one the template doesn't declare, is reported at the call. Each value it
+  passes is checked against the partial's types where the value is written: in a template as a Sorbet error there, in a controller or helper as ERB1004 at its line.
   A collection render's collection is checked as `T::Enumerable` of the local's type. A render in a concern
   is followed for every controller that includes it, and a helper's for every controller whose views include
   the helper.
@@ -53,7 +52,7 @@ app/controllers/orders_controller.rb:40: Renders app/views/orders/_card.html.erb
   formats your app compiles with Herb, byte for byte: Rails main's Herb handler, or ReActionView's with
   `config.intercept_erb = true`. `.html.herb` templates compile with Herb.
 
-Locals without a `locals_sig` and controller instance variables without a proven type are `T.untyped`.
+Untyped locals and controller instance variables without a proven type are `T.untyped`.
 Sorbet checks calls on what it can type: helpers, constants, typed locals and ivars, and chains from typed methods.
 
 ## Requirements
@@ -93,7 +92,8 @@ bundle exec erb_check baseline   # records today's template errors, so `check` f
 bundle exec erb_check report     # what was checked, and the render calls erb_check couldn't follow
 bundle exec erb_check lsp        # language server for your editor (below)
 bundle exec erb_check snapshot   # boots the app and records its controllers, helpers and components
-bundle exec erb_check suggest-sigs [--write] [paths]   # a locals_sig for each template from its callers (below)
+bundle exec erb_check suggest-sigs [--write] [paths]   # types for each template's locals, from its callers (below)
+bundle exec erb_check convert-locals [--write] [paths] # moves each locals_sig into its locals: declaration (below)
 ```
 
 `check`, `baseline`, `compile` and `report` take the snapshot first when there is none, another erb_check
@@ -107,22 +107,61 @@ The generated code, snapshot and RBIs go to `sorbet/erb_check/`; add it to `.git
 `snapshot` as its own step keeps a boot failure apart from template errors; `check` then finds it current
 and doesn't boot the app again.
 
-## Typing locals from their callers
+## Typing locals
 
-`erb_check suggest-sigs` prints a `locals_sig` for each template that declares strict locals but has none,
-built from the types Sorbet gives the values its literal callers pass, in templates and in controllers:
+Write each local's Sorbet type in a `#:` comment on the line directly above it, inside Rails' own `locals:`
+declaration:
+
+```erb
+<%# locals: (
+  #: ::Order
+  order:,
+  #: T::Boolean
+  compact: false
+) -%>
+```
+
+Rails reads and enforces the declaration as it is, and Sorbet checks the types: a type error points at the
+comment, and a local with no `#:` comment stays `T.untyped`. A `#:` comment anywhere else types nothing and is
+reported (ERB1008).
+
+This needs Rails 8.1, the first to read `locals:` across lines. An earlier Rails treats a multi-line declaration
+as no declaration and enforces nothing, so erb_check reports one there (ERB1006). Rails 8.1 also stops reading
+the declaration at the first `)` that ends a line, so a line inside it can't end with `)`:
+`#: T.nilable(::Order)` on its own line leaves Rails a declaration it can't compile, and the template raises
+when rendered. erb_check reports that (ERB1007) with the line where Rails stops. Text after the `)` on the same
+line, such as a comment, keeps Rails reading.
+
+The older form, a `locals_sig` comment beside the declaration, is still read, and it's the form sorbet_erb and
+sorbet_view read too:
+
+```erb
+<%# locals: (order:, compact: false) -%>
+<%# locals_sig: sig { params(order: ::Order, compact: T::Boolean).void } %>
+```
+
+Any other way of writing `locals_sig` is ERB1003, and a template typed both ways is ERB1005 (the `#:` comments
+win). `erb_check convert-locals` prints the diff that moves each `locals_sig` into its template's `locals:` as
+`#:` comments and deletes the `locals_sig` line; `--write` makes the change. It lists the templates it can't
+convert and why, such as a type that would end a line with `)`. Name files, directories or globs to convert only
+those.
+
+### From their callers
+
+`erb_check suggest-sigs` suggests types for the locals of each template that declares strict locals without
+typing them, from the types Sorbet gives the values its literal callers pass, in templates and in controllers:
 
 ```
-app/views/posts/_post.html.erb:1: <%# locals_sig: sig { params(compact: T::Boolean).void } -%>
+app/views/posts/_post.html.erb:1: compact: T::Boolean
   post left out: callers disagree: ::Post at app/views/admin/posts/index.html.erb:4, T.nilable(::String) at app/views/posts/index.html.erb:3
 ```
 
 A local is typed when every caller passes it a value Sorbet types and the callers agree; it's nilable when a
 caller can pass nil or its default is `nil`. Every other local is left out, with the reason and the callers,
 so you can decide; a caller passing an untyped value, or locals erb_check can't read, leaves it out. Name files,
-directories or globs to suggest for only those, and add `--write` to insert each line after its template's
-`locals:` line. Calls erb_check can't follow (helpers, `render partial: name`) aren't consulted, so check the
-result with `erb_check check`.
+directories or globs to suggest for only those, and add `--write` to write the types into each template's
+`locals:` as `#:` comments (on a Rails before 8.1, as a `locals_sig` line after it). Calls erb_check can't follow
+(helpers, `render partial: name`) aren't consulted, so check the result with `erb_check check`.
 
 ## In your editor
 
@@ -208,7 +247,7 @@ python3 script/mutate.py      # breaks one rule at a time; every row must make a
 
 ## Limits
 
-- Calls on untyped locals and instance variables aren't checked; type locals with `locals_sig`.
+- Calls on untyped locals and instance variables aren't checked; [type the locals](#typing-locals).
   `report` shows ivar coverage and ranks the untyped assignments behind ivar reads, so you know which sigs to
   add first; `sorbet/erb_check/ivars.json` records each program's inferred types.
 - Typed ivars expose existing Sorbet/RBI limitations too: repeated association guards don't narrow a

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `require "erb_check/rspec"` checks the locals each render in a spec passes against the template's `#:` types with
+  sorbet-runtime, and fails the example on a mismatch with the template, line, local, type and the class passed.
+
 ## 0.5.0 (2026-12-02)
 
 - More controller ivars get types: values built from locals, conditionals, blocks and `begin`/`rescue`, and values

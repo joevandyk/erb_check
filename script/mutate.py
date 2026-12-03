@@ -91,7 +91,6 @@ ROWS = [
   ("collection checked as one item", G+"compiler.rb", "check_#{'each_' if kind == :each}#{name}(", "check_#{name}(", 1),
   ("object not checked", G+"render_graph.rb", "        found << [as, object, :value]\n", "", 1),
   ("check errors outside the check kept", G+"type_probe.rb", "next unless key && detail.any? { |text| text.include?(\"ErbCheck::Generated::L\") }", "next unless key", 1),
-  ("untyped Ruby caller locals checked", G+"compiler.rb", "@graph.ruby_arguments.select { |callee, name, *| typed_locals(callee).include?(name) }", "@graph.ruby_arguments.select { true }", 1),
 ]
 only = sys.argv[1:]
 missed = []

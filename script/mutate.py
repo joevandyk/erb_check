@@ -136,6 +136,23 @@ ROWS = [
   ("written paths read as nil", G+"ivar_flow.rb", "values.key?(n) || written.include?(n)", "values.key?(n)", 1),
   ("nil log counts unread ivars", G+"compiler.rb", "@ivar_flow.assumed_nil.fetch(c, []) & program[\"types\"].keys", "@ivar_flow.assumed_nil.fetch(c, [])", 1),
   ("nil log counts every ivar", G+"ivar_flow.rb", "nils = joined.keys.reject { |n| plain[n] == joined[n] }", "nils = joined.keys", 1),
+  ("templateless actions join the layout", G+"ivar_flow.rb", "controller == name && (caller.match?(/:\\d+\\z/) || @graph.implicitly_rendered?(caller))", "controller == name", 1),
+  ("typed block ignored", G+"contracts.rb", "      block.empty? ? sig_params : block", "      sig_params", 1),
+  ("type comment far above its local", G+"contracts.rb", ' && gap.count("\\n") <= 1', "", 1),
+  ("trailing type comment types the next local", G+"contracts.rb", "param = following if own_line && ", "param = following if ", 1),
+  ("both typing forms allowed", G+"contracts.rb", "      if typed_block.any? && (declaration = locals_sig_declaration)&.offset", "      if false && (declaration = locals_sig_declaration)&.offset", 1),
+  ("block older Rails ignores unreported", G+"contracts.rb", '      line_of(match.begin(0)) if match && match[1].include?("\\n")', "      nil", 1),
+  ("declaration checked unstripped", G+"contracts.rb", "      text = match[1].rstrip", "      text = match[1]", 1),
+  ("stray type comments unreported", G+"contracts.rb", "          next if param", "          next", 1),
+  ("template Rails can't compile still checked", G+"compiler.rb", "      return [] if contracts.uncompilable_locals_line\n", "", 1),
+  ("typed block missing from the sig", G+"compiler.rb", "      if contracts.typed? && span", "      if contracts.locals_sig && span", 1),
+  ("locals span unstripped", G+"compiler.rb", "text: span.text.rstrip))", "text: span.text))", 1),
+  ("converter keeps locals_sig", G+"typed_block.rb", "      source = without_locals_sig(source)\n", "", 1),
+  ("converter keeps trailing comma", G+"typed_block.rb", '      lines[-1] = lines[-1].delete_suffix(",")\n', "", 1),
+  ("converter trusts its rewrite", G+"typed_block.rb", "      check(written, types)", "      Result.new(source: written, reason: nil)", 1),
+  ("converter adds a trim", G+"typed_block.rb", "#{'-' if tail.include?('-')}%>", "-%>", 1),
+  ("suggest writes a block for one-line Rails", G+"suggest_sigs.rb", "        if Contracts.multiline?", "        if true", 1),
+  ("suggest retypes a typed block", G+"suggest_sigs.rb", " || contracts.typed_block.any?", "", 1),
 ]
 only = sys.argv[1:]
 missed = []

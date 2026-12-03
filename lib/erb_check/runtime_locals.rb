@@ -97,7 +97,6 @@ module ErbCheck
 
     # Whether an instance of `klass` would be a valid value of `type`.
     def self.doubles?(type, klass)
-      type = type.aliased_type while type.respond_to?(:aliased_type)
       case type
       when T::Types::Simple then (klass <= type.raw_type) == true
       when T::Types::Union then type.types.any? { |t| doubles?(t, klass) }

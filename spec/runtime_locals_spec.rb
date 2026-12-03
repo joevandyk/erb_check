@@ -6,6 +6,7 @@ require "active_record"
 require "erb_check/runtime_locals"
 
 class RuntimeLocalsOrder; end
+class RuntimeLocalsGiftOrder < RuntimeLocalsOrder; end
 class RuntimeLocalsItem < ActiveRecord::Base; end
 
 RSpec.describe ErbCheck::RuntimeLocals do
@@ -68,6 +69,7 @@ RSpec.describe ErbCheck::RuntimeLocals do
 
   it "passes a verifying double of the declared class, and reports any other double" do
     expect(render(order: instance_double(RuntimeLocalsOrder), note: instance_double(String))).to eq([])
+    expect(render(order: instance_double(RuntimeLocalsGiftOrder), compact: instance_double(TrueClass))).to eq([])
     expect(render(order: object_double(RuntimeLocalsOrder.new), note: instance_double("Unloaded::Thing"))).to eq([])
     expect(render(order: instance_double(String), note: double)).to eq([
       "orders/_order.html.erb:2: order is declared `RuntimeLocalsOrder`, but the render passed instance_double(String)",

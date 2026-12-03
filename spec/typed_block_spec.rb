@@ -191,6 +191,8 @@ RSpec.describe "typed locals" do
         "app/views/widgets/_shorthand.html.erb" => "<%# locals: (widget:) -%>\n<%# locals_sig: widget: ::Widget %>\n",
         "app/views/widgets/_proc.html.erb" => "<%# locals: (callback:) -%>\n<%# locals_sig: sig { params(callback: T.proc.void).void } %>\n",
         "app/views/widgets/_garbage.html.erb" => "<%# locals: (widget:) -%>\n<%# locals_sig: a widget %>\n",
+        # Its RBS, `::A | ::B & (::C | ::D)`, would end a line inside `locals:` with `)`.
+        "app/views/widgets/_ending.html.erb" => "<%# locals: (widget:) -%>\n<%# locals_sig: widget: T.any(::A, T.all(::B, T.any(::C, ::D))) %>\n",
         "app/views/widgets/_untouched.html.erb" => "<%# locals: (widget:) -%>\n",
         "app/views/widgets/_both.html.erb" => "#{TYPED_CARD}<%# locals_sig: sig { params(widget: ::Widget).void } %>\n",
       }
@@ -224,7 +226,8 @@ RSpec.describe "typed locals" do
           "Can't convert app/views/widgets/_proc.html.erb: the type of callback can't be written in RBS: RBS can't express `T.proc.void`",
           "Can't convert app/views/widgets/_garbage.html.erb: its locals_sig isn't a list of `name: Type`",
           "Can't convert app/views/widgets/_both.html.erb: its `locals:` has `#:` types already",
-          "4 templates to convert; 3 can't be",
+          "Can't convert app/views/widgets/_ending.html.erb: Rails 8.1 stops reading `locals:` at a `)` ending a line, as the type of widget would",
+          "4 templates to convert; 4 can't be",
         )
         expect(File.read(File.join(root, "app/views/widgets/_card.html.erb"))).to eq(SIG_CARD)
       end

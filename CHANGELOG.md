@@ -21,13 +21,14 @@
   (`--top N`, 20 by default), so you know which sigs to add first.
 - A string or symbol literal whose value holds parentheses now widens to `String` or `Symbol` instead of
   leaving the ivar untyped.
-- Locals can be typed inside Rails' own `locals:` declaration, with a `#:` comment holding each local's Sorbet type
-  on the line directly above it. It's the recommended form, and needs Rails 8.1; `locals_sig` is still read.
-  New errors: ERB1005 for a template typed both ways, ERB1006 for a multi-line `locals:` a Rails before 8.1
-  ignores, ERB1007 for a declaration Rails reads only up to a `)` ending a line and can't compile, and ERB1008 for
-  a `#:` comment that types no local. `erb_check convert-locals [--write] [paths]` moves each `locals_sig` into its
-  template's `locals:`, and `suggest-sigs --write` writes the new form. `suggest-sigs` prints each template's types
-  as `name: Type` instead of a `locals_sig` line.
+- Breaking: locals are typed in RBS, in a `#:` comment directly above each local inside Rails' own `locals:`
+  declaration, and erb_check no longer reads `locals_sig`. A `locals_sig` line is reported (ERB1003); run
+  `erb_check convert-locals --write` to move its types into `locals:`. Types translate to Sorbet as Sorbet's RBS
+  comments do, and an error in one points at it. This needs Rails 8.1, which reads `locals:` across lines. New
+  errors: ERB1005 for a multi-line `locals:` a Rails before 8.1 ignores, ERB1006 for a declaration Rails reads only
+  up to a `)` ending a line and can't compile, ERB1007 for a `#:` comment that types no local, and ERB1008 for a
+  type that isn't RBS or that Sorbet doesn't support. `suggest-sigs` is now `suggest-types`, prints and writes RBS.
+  `.erbcheck.yml` contracts take `locals` only, and refuse `locals_sig`. erb_check now depends on the rbs gem.
 
 ## 0.4.1 (2026-12-02)
 

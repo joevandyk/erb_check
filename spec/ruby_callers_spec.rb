@@ -33,6 +33,9 @@ RSpec.describe "erb_check check on Ruby callers" do
             render partial: "widgets/card", collection: [Widget.new], as: :widget
             # The controller's own error, on a value's line, is Sorbet's to report, not a rejected local.
             render partial: "widgets/card", locals: { widget: Widget.new.cuont }
+            # A local no locals_sig types takes anything.
+            render partial: "widgets/plain", locals: { thing: 1 }
+            render partial: "widgets/card", locals: { widget: Widget.new, note: 1 }
           end
         end
       RUBY
@@ -49,8 +52,9 @@ RSpec.describe "erb_check check on Ruby callers" do
       RUBY
       "app/views/widgets/show.html.erb" => "<p>show</p>\n",
       "app/views/gadgets/show.html.erb" => "<p>show</p>\n",
+      "app/views/widgets/_plain.html.erb" => "<%# locals: (thing:) -%>\n<%= thing %>\n",
       "app/views/widgets/_card.html.erb" => <<~ERB,
-        <%# locals: (widget:) -%>
+        <%# locals: (widget:, note: nil) -%>
         <%# locals_sig: sig { params(widget: ::Widget).void } %>
         <p><%= widget.count %></p>
       ERB

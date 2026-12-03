@@ -211,9 +211,7 @@ module ErbCheck
     # accept. Sorbet judges each value where it's written, in a copy of its file.
     def ruby_value_findings
       sites = Hash.new { |h, k| h[k] = [] }
-      @graph.ruby_arguments.each do |callee, name, node, where, kind|
-        next unless typed_locals(callee).include?(name)
-
+      @graph.ruby_arguments.select { |callee, name, *| typed_locals(callee).include?(name) }.each do |callee, name, node, where, kind|
         path = where.delete_prefix("#{@config.app_root}/")[/\A(.*):\d+\z/, 1]
         sites[path] << [[path, node.location.start_line, callee], node, check_call(callee, name, kind)]
       end

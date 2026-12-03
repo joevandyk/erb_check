@@ -124,6 +124,30 @@ RSpec.describe "controller ivars" do
     end
   end
 
+  it "types values built from locals, conditionals, blocks and rescues, which Sorbet types in their own method" do
+    controllers = { "IvarOrdersController" => <<~RUBY }
+      class IvarOrdersController < ActionController::Base
+        def show
+          order = Order.find(params[:id])
+          @from_local = order
+          @either = params[:x] ? Order.new : Other.new
+          @totals = [Order.new].map { |o| o.total }
+          @rescued = begin; Order.find(1); rescue StandardError; nil; end
+          @fallback = Order.find_by(id: 1) || Order.new
+        end
+      end
+    RUBY
+    view = "<%= @from_local.totl %>\n<%= @fallback.total %>\n<%= [@either, @totals, @rescued] %>\n"
+    flow_app(controllers, "ivar_orders/show" => view) do |root, data|
+      diagnostics, _, compiler, output = check(root, data)
+      expect(diagnostics.map { |d| [d.line, d.code] }).to eq([[1, "7003"]]), output
+      expect(inferred(compiler, "ivar_orders/show").first).to eq(
+        "@from_local" => "::Order", "@either" => "T.any(::Order, ::Other)", "@totals" => "T::Array[::Integer]",
+        "@rescued" => "T.nilable(::Order)", "@fallback" => "::Order",
+      )
+    end
+  end
+
   it "uses inherited actions and Rails' ordered callbacks, only/except and skips" do
     controllers = {
       "IvarParentController" => <<~RUBY,

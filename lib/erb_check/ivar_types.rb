@@ -46,11 +46,10 @@ module ErbCheck
       node.is_a?(Prism::CallNode) && node.name == :let && node.receiver&.slice == "T" && node.arguments&.arguments&.size == 2
     end
 
+    # Sorbet types locals, conditionals and blocks in their own method, so their values are as sound as any.
+    # An ivar's value depends on what ran before, which Sorbet doesn't see.
     def safe_value?(node)
-      return false if node.is_a?(Prism::InstanceVariableReadNode) || node.is_a?(Prism::LocalVariableReadNode) ||
-                      node.is_a?(Prism::InstanceVariableWriteNode) || node.is_a?(Prism::BlockNode) ||
-                      node.is_a?(Prism::IfNode) || node.is_a?(Prism::UnlessNode) || node.is_a?(Prism::CaseNode) ||
-                      node.is_a?(Prism::BeginNode) || node.is_a?(Prism::AndNode) || node.is_a?(Prism::OrNode) ||
+      return false if node.is_a?(Prism::InstanceVariableReadNode) || node.is_a?(Prism::InstanceVariableWriteNode) ||
                       node.is_a?(Prism::ReturnNode)
       # Projected ActiveRecord rows can expose columns absent from the model's nominal RBI type.
       return false if node.is_a?(Prism::CallNode) && %i[select reselect find_by_sql].include?(node.name)

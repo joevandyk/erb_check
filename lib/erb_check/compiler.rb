@@ -51,7 +51,7 @@ module ErbCheck
 
     def compile
       build_graph
-      @ivar_flow = IvarFlow.new(@config, @snapshot, @graph)
+      @ivar_flow = IvarFlow.new(@config, @snapshot, @graph, view_writes:)
       out = @config.output_path("generated")
       FileUtils.rm_rf(out)
       @templates.each do |template|
@@ -87,6 +87,24 @@ module ErbCheck
 
     # Ruby edits can change both callback execution and Sorbet's return types. The editor cannot boot
     # a fresh snapshot of unsaved Ruby, so withdraw these facts until the snapshot is next refreshed.
+    # The assignments Sorbet couldn't type that the controllers ran, with how many template ivar reads they leave
+    # untyped: [[file, lines, value], reads], most first. The same value assigned on several lines of a file is one
+    # entry. A read counts once per program, as `ivar_coverage` counts it.
+    def untyped_assignments
+      return [] unless @ivar_flow
+
+      counts = Hash.new(0)
+      lines = Hash.new { |h, k| h[k] = Set.new }
+      @ivar_coverage.each_value do |program|
+        program["read_names"].reject { |name| program["types"].key?(name) }.each do |name|
+          sites = program["controllers"].flat_map { |c| @ivar_flow.untyped_writes.fetch([c, name], []).to_a }
+          sites.each { |file, line, value| lines[[file, value]] << line }
+          sites.map { |file, _, value| [file, value] }.uniq.each { |key| counts[key] += 1 }
+        end
+      end
+      counts.map { |(file, value), n| [[file, lines[[file, value]].sort, value], n] }.sort_by { |(file, ls, _), n| [-n, file, ls] }
+    end
+
     def forget_ivar_types
       had_types = !@ivar_flow.nil?
       @ivar_flow = nil
@@ -347,6 +365,13 @@ module ErbCheck
       cached_source, result = @ivar_nodes[path]
       return result if cached_source == source
 
+      result = ivar_accesses(Prism.parse(::Herb.extract_ruby(source)).value)
+      @ivar_nodes[path] = [source, result]
+      result
+    end
+
+    # [ivars read, ivars written] in a tree.
+    def ivar_accesses(tree)
       reads = []
       writes = []
       visit = lambda do |node|
@@ -357,9 +382,19 @@ module ErbCheck
         end
         node.compact_child_nodes.each { |child| visit.call(child) }
       end
-      visit.call(Prism.parse(::Herb.extract_ruby(source)).value)
-      @ivar_nodes[path] = [source, [reads, writes]]
+      visit.call(tree)
       [reads, writes]
+    end
+
+    # The ivars templates and view helpers write, which a template they render can't rely on; nil when one may
+    # write any by name.
+    def view_writes
+      helpers = Dir.glob("app/helpers/**/*.rb", base: @config.app_root).map { |f| File.read(@config.path(f)) }
+      return if (@sources.values + helpers).any? { |source| source.include?("instance_variable_set") }
+
+      names = @templates.flat_map { |t| ivar_nodes(t.path, @sources.fetch(t.path)).last }
+      helpers.each { |source| names.concat(ivar_accesses(Prism.parse(source).value).last) }
+      names.to_set
     end
 
     def header(writer, contracts, digest:, context:, controllers:, locals:, ivars:)

@@ -75,6 +75,11 @@ render (`return not_found unless @order` with `not_found` from a gem) leaves the
 template nilable, since that return may still render it. Authentication helpers keep their
 existing signatures; no directory name implies that `current_user` is present.
 
+A partial rendered by a template gets the types that template has, joined over every template and
+controller render that reaches it, so a partial rendered by a partial or a layout inherits too. A layout
+gets what every render of its controller has in common: each render the flow ran, and each action that
+renders a template.
+
 Controllers with the same helpers share a generated program only when the types used by that
 template also agree. Controller ivars are declared in a synthetic initializer, separate from
 the engine output and source map. ViewComponent initializers and types are untouched.
@@ -82,7 +87,12 @@ the engine output and source map. ViewComponent initializers and types are untou
 ## Deliberately untyped
 
 - A template with no known rendering action, an unknown incoming render edge, or stale source metadata.
-- Partials reached through other templates and layouts. View/helper execution could change state.
+- An ivar a template or an `app/helpers` module writes, in a partial or layout rendered by a template: the
+  writer may run first. Nothing carries over when a template or helper calls `instance_variable_set`.
+- A layout of a controller with a render the analysis doesn't run (a `rescue_from` handler, say), other
+  than a partial, data or text render or `layout: false`.
+- An ivar most actions never assign, such as a layout's `@hide_nav` flag: an unassigned ivar is unknown,
+  not nil.
 - An ivar that the template itself writes, including compound writes.
 - Facts an unsupported statement can write, and every fact after a dynamic call, a recursive call or
   one of the other unbounded cases above. Later straightforward assignments can recover facts.
@@ -105,7 +115,11 @@ checks. In the editor, Ruby/RBI changes withdraw inferred types until restart wi
 `erb_check report` counts typed reads per generated program, so the same template checked in two
 different contexts can contribute twice. `sorbet/erb_check/ivars.json` records the template,
 controllers, inferred types, read names (including repeated reads), and counts for each program.
-Component ivars are excluded from these controller counts.
+Component ivars are excluded from these controller counts. `report` also lists the assignments behind
+untyped reads that Sorbet was asked about and couldn't type, by how many reads each leaves untyped (the
+same value on several lines of a file is one entry; `--top N` lists N, 20 by default). A sig on the method
+the value calls, or a `T.let`, types them. Values that read another ivar or use a block aren't asked about,
+so aren't listed.
 
 Sorbet's ordinary limitations still apply. For example, `if @order.user` does not narrow a
 second `@order.user` call, and a generated association RBI can be broader than a database constraint.

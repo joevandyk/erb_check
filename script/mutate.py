@@ -22,7 +22,7 @@ ROWS = [
   ("editor text ignored", G+"lsp.rb", 'when "textDocument/didOpen" then sync(path, message.dig("params", "textDocument", "text")) if path', 'when "textDocument/didOpen" then nil', 1),
   ("untyped locals checked", G+"compiler.rb", "        next unless typed_locals(callee).include?(name)\n", "", 1),
   ("values not checked", G+"compiler.rb", "wraps = receiver ? [] : value_checks(template, source, controllers)", "wraps = []", 1),
-  ("no controller ivar types", G+"ivar_flow.rb", "      @types = IvarTypes.new(config, files).types", "      @types = {}", 1),
+  ("no controller ivar types", G+"ivar_flow.rb", "      @types = probe.types", "      @types = {}", 1),
   ("ivar intersection instead of union", G+"ivar_flow.rb", 'others.size == 1 ? others.first : "T.any(#{others.join(\', \')})"', 'others.size == 1 ? others.first : "T.all(#{others.join(\', \')})"', 1),
   ("unknown branch discarded", G+"ivar_flow.rb", "        next if types.any?(&:nil?)", "        types = types.compact\n        next if types.empty?", 1),
   ("callback order reversed", G+"ivar_flow.rb", 'callbacks.reject { |c| c["kind"] == "after" }.each', 'callbacks.reject { |c| c["kind"] == "after" }.reverse.each', 1),
@@ -95,6 +95,18 @@ ROWS = [
   ("collection checked as one item", G+"compiler.rb", "check_#{'each_' if kind == :each}#{name}(", "check_#{name}(", 1),
   ("object not checked", G+"render_graph.rb", "        found << [as, object, :value]\n", "", 1),
   ("check errors outside the check kept", G+"type_probe.rb", "next unless key && detail.any? { |text| text.include?(\"ErbCheck::Generated::L\") }", "next unless key", 1),
+  ("renderer's ivars not inherited", G+"ivar_flow.rb", "          [viewed(types_for(renderer, controller, seen + [path]))]", "          return {}", 1),
+  ("layout ivars not inherited", G+"ivar_flow.rb", "          [viewed(layout_values(controller))]", "          return {}", 1),
+  ("view writes inherited", G+"ivar_flow.rb", "@view_writes ? values.except(*@view_writes) : {}", "values", 1),
+  ("helper writes ignored", G+"compiler.rb", "      helpers.each { |source| names.concat(ivar_accesses(Prism.parse(source).value).last) }\n", "", 1),
+  ("ivars set by name ignored", G+"compiler.rb", '      return if (@sources.values + helpers).any? { |source| source.include?("instance_variable_set") }\n', "", 1),
+  ("layout typed past an unrun render", G+"ivar_flow.rb", 'found &&= @records.key?([name, "#{@config.path(file)}:#{n.location.start_line}"])', "found &&= true", 1),
+  ("untyped assignments not ranked", G+"ivar_flow.rb", '          @untyped_writes[[@controller["name"], node.name.to_s]] << [@file, node.location.start_line, node.value.slice] if !value && @probed.include?(site)\n', "", 1),
+  ("layoutless renders hold back the layout", G+"ivar_flow.rb", "(n.receiver.nil? || n.receiver.is_a?(Prism::SelfNode)) && layout?(n)", "(n.receiver.nil? || n.receiver.is_a?(Prism::SelfNode))", 1),
+  ("unprobed values ranked", G+"ivar_flow.rb", "if !value && @probed.include?(site)", "unless value", 1),
+  ("same value on several lines counted apart", G+"compiler.rb", "sites.map { |file, _, value| [file, value] }.uniq.each { |key| counts[key] += 1 }", "sites.map { |file, line, value| [file, value, line] }.uniq.each { |file, value, _| counts[[file, value]] += 1 }", 1),
+  ("quoted literal with parentheses left unwidened", G+"type_probe.rb", '      text = text.gsub(/\\b(String|Integer|Float|Symbol)\\((?:"(?:[^"\\\\]|\\\\.)*"|:"(?:[^"\\\\]|\\\\.)*"|[^()"]*)\\)/) { Regexp.last_match(1) }', '      text = text.gsub(/\\b(?:String|Integer|Float|Symbol)\\([^()]*\\)/) { |s| s.split("(").first }', 1),
+  ("templateless actions join the layout", G+"ivar_flow.rb", "controller == name && (caller.match?(/:\\d+\\z/) || @graph.implicitly_rendered?(caller))", "controller == name", 1),
 ]
 only = sys.argv[1:]
 missed = []

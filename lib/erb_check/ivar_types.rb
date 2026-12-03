@@ -5,9 +5,13 @@ require "prism"
 module ErbCheck
   # The controller assignments whose values Sorbet can type where they're written, and their types.
   class IvarTypes
+    # The assignments asked about, as [path, assignment offset]: those `types` leaves out, Sorbet couldn't type.
+    attr_reader :probed
+
     def initialize(config, files)
       @config = config
       @files = files
+      @probed = Set.new
     end
 
     # { [path, assignment offset] => type expression } for the assignments Sorbet types usably.
@@ -17,6 +21,7 @@ module ErbCheck
         next unless parsed.success?
 
         found[path] = assignments(parsed.value).map { |node| [[path, node.location.start_offset], node.value] }
+        @probed.merge(found[path].map(&:first))
       end
       TypeProbe.new(@config, "ivar_probes").types(sites)
     end

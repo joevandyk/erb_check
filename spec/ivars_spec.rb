@@ -708,4 +708,25 @@ RSpec.describe "controller ivars" do
                                     "      4  #{file}:4 (and 2 more lines)  mystery\n")
     end
   end
+
+  it "takes an ivar's type from T.let, whatever the value is" do
+    controllers = { "IvarOrdersController" => <<~RUBY }
+      class IvarOrdersController < ActionController::Base
+        def show
+          @source = Order.new
+          @declared = T.let(@source.only_order, Order)
+          @maybe = T.let(params[:id], T.nilable(Order))
+          @undeclared = @source.only_order
+        end
+      end
+    RUBY
+    views = { "ivar_orders/show" => "<%= @declared.totl %>\n<%= @maybe.total %>\n<%= @undeclared.totl %>\n" }
+    flow_app(controllers, views) do |root, data|
+      diagnostics, _, compiler, output = check(root, data)
+      # Sorbet asks for T.nilable outside initialize (5005); that's the app's error, not the template's.
+      expect(diagnostics.select(&:template?).map { |d| [d.line, d.code] }).to eq([[1, "7003"], [2, "7003"]]), output
+      expect(inferred(compiler, "ivar_orders/show").first).to include("@declared" => "::Order", "@maybe" => "T.nilable(::Order)")
+      expect(inferred(compiler, "ivar_orders/show").first).not_to include("@undeclared")
+    end
+  end
 end

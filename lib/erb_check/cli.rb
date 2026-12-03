@@ -195,6 +195,10 @@ module ErbCheck
         more = lines.size > 1 ? " (and #{count(lines.size - 1, 'more line')})" : ""
         @out.puts "  #{n.to_s.rjust(5)}  #{file}:#{lines.first}#{more}  #{value.lines.first.strip[0, 80]}"
       end
+      nils = compiler.assumed_nil
+      @out.puts "Layout ivars read as nil where a render path never assigns them: #{nils.values.sum(&:size)} " \
+                "in #{count(nils.size, 'controller')}"
+      nils.sort.first(top).each { |controller, names| @out.puts "  #{controller}: #{names.join(', ')}" }
       @out.puts "No caller found, checked as their directory's controller: #{uncalled}"
       unresolved = compiler.graph.unresolved.map { |u| [u.caller.delete_prefix("#{@config.app_root}/"), u.reason] }.uniq
       unresolved = unresolved.sort_by { |caller, reason| [caller[/\A(.*):\d+\z/, 1].to_s, caller[/\d+\z/].to_i, reason] }

@@ -20,7 +20,10 @@ module ErbCheck
         parsed = Prism.parse(File.binread(@config.path(path)))
         next unless parsed.success?
 
-        found[path] = assignments(parsed.value).map { |node| [[path, node.location.start_offset], node.value] }
+        # A `T.let` is asked about as the whole assignment, which Sorbet still reads as the ivar's declaration.
+        found[path] = assignments(parsed.value).map do |node|
+          [[path, node.location.start_offset], declared?(node.value) ? node : node.value]
+        end
         @probed.merge(found[path].map(&:first))
       end
       TypeProbe.new(@config, "ivar_probes").types(sites)
@@ -32,10 +35,15 @@ module ErbCheck
       if node.is_a?(Prism::InstanceVariableWriteNode)
         # No nested probes; ivar/local receivers may depend on state that Sorbet doesn't know at the
         # actual action/callback invocation. Leave those for a future flow-sensitive probe adapter.
-        return safe_value?(node.value) ? [node] : []
+        return declared?(node.value) || safe_value?(node.value) ? [node] : []
       end
 
       node.compact_child_nodes.flat_map { |child| assignments(child) }
+    end
+
+    # `T.let(value, Type)`: Sorbet's own declaration, whose type holds whatever the value is.
+    def declared?(node)
+      node.is_a?(Prism::CallNode) && node.name == :let && node.receiver&.slice == "T" && node.arguments&.arguments&.size == 2
     end
 
     def safe_value?(node)

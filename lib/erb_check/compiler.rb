@@ -18,6 +18,8 @@ module ErbCheck
     # A generated program in memory: its unit, Ruby source (binary) and source map.
     Program = Data.define(:unit, :source, :map)
 
+    # A template rendered from somewhere erb_check can't place is treated as rendered from a partial.
+    UNKNOWN_CALLER = Struct.new(:partial?).new(true)
     LOCAL_NAME = /\A[a-z_][A-Za-z0-9_]*\z/
     KEYWORDS = %w[alias and begin break case class def defined? do else elsif end ensure false for if in module next
                   nil not or redo rescue retry return self super then true undef unless until when while yield].freeze
@@ -51,7 +53,9 @@ module ErbCheck
 
     def compile
       build_graph
-      @ivar_flow = IvarFlow.new(@config, @snapshot, @graph, view_writes:)
+      writes = view_writes
+      @ivar_flow = IvarFlow.new(@config, @snapshot, @graph, view_writes: writes,
+                                page_writes: with_rendered_pages(page_writes), nested_writes: writes && nested_writes)
       out = @config.output_path("generated")
       FileUtils.rm_rf(out)
       @templates.each do |template|
@@ -103,6 +107,17 @@ module ErbCheck
         end
       end
       counts.map { |(file, value), n| [[file, lines[[file, value]].sort, value], n] }.sort_by { |(file, ls, _), n| [-n, file, ls] }
+    end
+
+    # The ivars a program reads as nil on render paths that never assign them: { controller => [ivar] }.
+    def assumed_nil
+      return {} unless @ivar_flow
+
+      found = Hash.new { |h, k| h[k] = Set.new }
+      @ivar_coverage.each_value do |program|
+        program["controllers"].each { |c| found[c].merge(@ivar_flow.assumed_nil.fetch(c, []) & program["types"].keys) }
+      end
+      found.reject { |_, names| names.empty? }.transform_values { |names| names.sort }
     end
 
     def forget_ivar_types
@@ -395,6 +410,82 @@ module ErbCheck
       names = @templates.flat_map { |t| ivar_nodes(t.path, @sources.fetch(t.path)).last }
       helpers.each { |source| names.concat(ivar_accesses(Prism.parse(source).value).last) }
       names.to_set
+    end
+
+    # Each template's own ivar writes: { ivar => the type of the literal it's assigned }, nil for an ivar written
+    # any other way (in a branch or block, from a non-literal, `||=`) or by more than one statement form.
+    def page_writes
+      @templates.to_h do |template|
+        tree = Prism.parse(::Herb.extract_ruby(@sources.fetch(template.path))).value
+        top = tree.statements.body
+        writes = Hash.new { |h, k| h[k] = [] }
+        visit = lambda do |node|
+          writes[node.name.to_s] << node if node.class.name.start_with?("Prism::InstanceVariable") &&
+                                            !node.is_a?(Prism::InstanceVariableReadNode) && node.respond_to?(:name)
+          node.compact_child_nodes.each { |child| visit.call(child) }
+        end
+        visit.call(tree)
+        [template.path, writes.transform_values do |nodes|
+          types = nodes.map { |n| n.is_a?(Prism::InstanceVariableWriteNode) && top.include?(n) && literal_type(n.value) }
+          types.all? ? types.last : nil
+        end]
+      end
+    end
+
+    def literal_type(node)
+      case node
+      when Prism::StringNode, Prism::InterpolatedStringNode then "::String"
+      when Prism::SymbolNode, Prism::InterpolatedSymbolNode then "::Symbol"
+      when Prism::IntegerNode then "::Integer"
+      when Prism::FloatNode then "::Float"
+      when Prism::TrueNode, Prism::FalseNode then "T::Boolean"
+      when Prism::NilNode then "::NilClass"
+      end
+    end
+
+    # The ivars no page's layout can rely on the page for: those view helpers write, those partials write, and those
+    # of a page rendered from a partial, which could sit inside any page.
+    def nested_writes
+      helpers = Dir.glob("app/helpers/**/*.rb", base: @config.app_root).flat_map do |f|
+        ivar_accesses(Prism.parse(File.read(@config.path(f))).value).last
+      end
+      global = @templates.select(&:partial?) + rendered_pages.select { |_, callers| callers.any?(&:partial?) }.keys
+      (helpers + global.flat_map { |t| written_ivars(t) }).to_set
+    end
+
+    # A page's own writes, plus those of the pages it renders (`render template:`), unknown.
+    def with_rendered_pages(page_writes)
+      inside = Hash.new { |h, k| h[k] = [] }
+      rendered_pages.each { |template, callers| callers.reject(&:partial?).each { |c| inside[c.path] << template } }
+      page_writes.to_h do |path, writes|
+        seen = Set.new
+        queue = inside[path].dup
+        while (template = queue.shift)
+          next unless seen.add?(template)
+          queue.concat(inside[template.path])
+        end
+        [path, seen.flat_map { |t| written_ivars(t) }.to_h { |name| [name, nil] }.merge(writes) { nil }]
+      end
+    end
+
+    # { page => the templates that render it } for every non-partial template a template renders. A caller that
+    # isn't a known template counts as a partial.
+    def rendered_pages
+      @rendered_pages ||= begin
+        by_path = @templates.to_h { |t| [t.path, t] }
+        @templates.reject(&:partial?).to_h do |template|
+          callers = @graph.usages(template.path).filter_map do |usage|
+            next unless usage.caller.match?(/\.h?erb:\d+\z/)
+
+            by_path[usage.caller.sub(/:\d+\z/, "").delete_prefix("#{@config.app_root}/")] || UNKNOWN_CALLER
+          end
+          [template, callers]
+        end.reject { |_, callers| callers.empty? }
+      end
+    end
+
+    def written_ivars(template)
+      ivar_nodes(template.path, @sources.fetch(template.path)).last
     end
 
     def header(writer, contracts, digest:, context:, controllers:, locals:, ivars:)

@@ -49,6 +49,17 @@ module ErbCheck
       @usages[path].to_a
     end
 
+    # The pages (not partials or layouts) `controller` renders from `caller`.
+    def pages(controller, caller)
+      @pages ||= @usages.each_with_object(Hash.new { |h, k| h[k] = [] }) do |(path, list), found|
+        template = @by_path[path]
+        next if template.nil? || template.partial? || template.layout?
+
+        list.each { |u| found[[u.controller, u.caller]] << path unless u.guessed }
+      end
+      @pages.fetch([controller, caller], []).uniq
+    end
+
     # Whether "Controller#action" renders a template implicitly.
     def implicitly_rendered?(caller)
       @implicit_callers ||= @usages.values.flat_map { |list| list.map(&:caller) }.to_set

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Controller ivars: a `rescue` clause starts from what held before its body, less the body's writes; `T.let`'s
+  declared type wins whatever the value; a layout takes the literals each page it's rendered with assigns, and
+  reads an ivar as nil on render paths that never assign it when the flow reached them all (`report` lists where).
 - Values a controller or helper passes in a literal `render` are checked against the partial's `locals_sig`
   and reported as ERB1004 at their line, with Sorbet's message. A helper's render is followed for every
   controller whose views include the helper, so its partial is also checked in those controllers' contexts. A

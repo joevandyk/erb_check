@@ -756,15 +756,15 @@ RSpec.describe "controller ivars" do
           @count = mystery
           @typed = Order.new
           @other = Order.new
-          @other = Other.new.total.then { 1 }
-          @read = @typed.total.to_s
+          @other = Order.select("orders.*")
+          @read = [1].map { @typed.total }
         end
         def edit
           @order = mystery
         end
       end
     RUBY
-    # @other's value isn't asked about (a block), nor @read's (it reads an ivar): no sig would type them.
+    # @other's value isn't asked about (a SQL projection), nor @read's (it reads an ivar in a block).
     views = { "ivar_orders/show" => "<%= @order %> <%= @order %> <%= @count %> <%= @typed %> <%= @other %> <%= @read %>\n",
               "ivar_orders/edit" => "<%= @order %>\n" }
     flow_app(controllers, views) do |root, data|

@@ -101,6 +101,7 @@ module ErbCheck
           "actions" => klass.abstract? ? [] : klass.action_methods.to_a.sort,
           "ivar_flow" => ivar_metadata(klass),
           "helper_modules" => helper_modules(klass),
+          "modules" => app_modules(klass),
           "helper_methods" => klass._helper_methods.map(&:to_sym).uniq.sort.map { |name| helper_method(klass, name) },
         }
       end
@@ -157,6 +158,19 @@ module ErbCheck
         next if mod.name.end_with?("::HelperMethods") && mod.name != "ActionController::Base::HelperMethods"
 
         mod.name
+      end
+    end
+
+    # Named modules the app defines that the controller includes, directly or through its superclasses: a
+    # render in one (a concern) runs for this controller.
+    def app_modules(klass)
+      klass.ancestors.filter_map do |mod|
+        next if mod.is_a?(Class) || mod.name.nil?
+
+        file = Object.const_source_location(mod.name)&.first
+        mod.name if file && in_app?(file)
+      rescue NameError
+        nil
       end
     end
 

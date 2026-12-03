@@ -85,4 +85,46 @@ RSpec.describe "erb_check check on Ruby callers" do
       expect(Dir.glob("sorbet/erb_check/caller_checks", base: root)).to be_empty
     end
   end
+
+  it "follows a render in a concern for each controller that includes it, and checks the values it passes" do
+    files = ruby_caller_files.merge(
+      "app/controllers/concerns/widget_cards.rb" => <<~RUBY,
+        # typed: true
+        module WidgetCards
+          def render_card
+            render partial: "widgets/card", locals: { widget: "from a concern" }
+          end
+          # As in a controller, a bare name is a template, not a partial.
+          def render_page = render("widgets/show")
+        end
+      RUBY
+      "app/controllers/concerns/unused_cards.rb" => <<~RUBY,
+        # typed: true
+        module UnusedCards
+          def render_card
+            render partial: "widgets/plain", locals: { thing: 1 }
+          end
+        end
+      RUBY
+    )
+    data = snapshot(controllers: [
+      { name: "WidgetsController", path: "widgets", actions: %w[show legacy list fine], helper_modules: ["WidgetsHelper"],
+        modules: ["WidgetCards"] },
+      { name: "GadgetsController", path: "gadgets", actions: %w[show] },
+    ])
+    with_app(files) do |root|
+      _, findings, compiler, = check(root, data)
+      expect(findings).to include(
+        "app/controllers/concerns/widget_cards.rb:4: Expected `Widget` but found `String(\"from a concern\")` for argument " \
+        "`widget`, which app/views/widgets/_card.html.erb's locals_sig declares [ERB1004]",
+      )
+      concern = compiler.graph.usages("app/views/widgets/_card.html.erb").select { |u| u.caller.end_with?("widget_cards.rb:4") }
+      expect(concern.map(&:controller)).to eq(["WidgetsController"])
+      page = compiler.graph.usages("app/views/widgets/show.html.erb").select { |u| u.caller.end_with?("widget_cards.rb:7") }
+      expect(page.map(&:controller)).to eq(["WidgetsController"])
+      # A module no controller includes is still a render erb_check can't place.
+      expect(compiler.graph.unresolved.map { |u| [File.basename(u.caller), u.reason] })
+        .to eq([["unused_cards.rb:4", "render outside a controller, concern or helper"]])
+    end
+  end
 end

@@ -7,6 +7,9 @@
   controller whose views include the helper, so its partial is also checked in those controllers' contexts. A
   collection render's collection is checked as `T::Enumerable` of the local's type, an object render's object as
   the local, and the locals passed beside them too.
+- A render in a concern (a module the app defines that controllers include) is followed for every controller
+  that includes it, for the contexts its partial is checked in and for ERB1004. The snapshot records each
+  controller's app modules, so a snapshot another erb_check version took is retaken.
 
 ## 0.4.1 (2026-12-02)
 

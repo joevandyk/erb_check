@@ -180,14 +180,15 @@ module ErbCheck
         elsif controllers
           controllers.each { |name| render_call(call, name, where, in_view:, caller_dir: nil) }
         else
-          @unresolved << Unresolved.new(caller: where, reason: "render outside a controller or helper")
+          @unresolved << Unresolved.new(caller: where, reason: "render outside a controller, concern or helper")
         end
       end
     end
 
     # Each render call in a Ruby file, with its namespace, the concrete controllers it runs for (nil outside a
-    # controller or helper), whether it renders as a view does (in a helper) and where it is. A helper's render runs
-    # for every controller whose views include that helper.
+    # controller, concern or helper), whether it renders as a view does (in a helper) and where it is. A concern's
+    # render runs for every controller that includes the concern, and a helper's for every controller whose views
+    # include that helper.
     def ruby_calls(file)
       source = File.read(file)
       # Only a file that names a render method can call one; most of app/ doesn't.
@@ -200,21 +201,26 @@ module ErbCheck
         where = "#{file}:#{call.location.start_line}"
         if controller
           yield call, namespace, concrete(controller), false, where
+        elsif (includers = module_users(namespace, "modules")).any?
+          yield call, namespace, includers, false, where
         else
-          users = helper_users(namespace)
+          users = module_users(namespace, "helper_modules")
           yield call, namespace, users.empty? ? nil : users, true, where
         end
       end
     end
 
-    # The live controllers whose views include the helper module a namespace names.
-    def helper_users(namespace)
+    # The live controllers that list the module a namespace names under `key`: "modules" for the ones they
+    # include, "helper_modules" for the ones their views include.
+    def module_users(namespace, key)
       return [] if namespace.empty?
 
-      @helper_users ||= Hash.new { |h, k| h[k] = [] }.tap do |users|
-        @controllers.each_value { |c| c["helper_modules"].each { |m| users[m] << c["name"] if @live.include?(c["name"]) } }
+      @module_users ||= Hash.new do |cache, field|
+        cache[field] = Hash.new { |h, k| h[k] = [] }.tap do |users|
+          @controllers.each_value { |c| (c[field] || []).each { |m| users[m] << c["name"] if @live.include?(c["name"]) } }
+        end
       end
-      @helper_users.fetch(namespace.join("::"), [])
+      @module_users[key].fetch(namespace.join("::"), [])
     end
 
     # Templates reached from templates, until nothing new arrives.

@@ -192,6 +192,14 @@ RSpec.describe ErbCheck::CLI do
         status, output, runs = run_in(root, stand_in_snapshot, ["report"])
         expect([status, runs]).to eq([0, 3]), output
         expect(output).to include("Taking a snapshot of the app: #{concern} changed since it was taken.\n")
+
+        # Another erb_check took it, so it may lack what this one reads.
+        path = File.join(root, "sorbet/erb_check/snapshot.json")
+        File.write(path, JSON.generate(JSON.parse(File.read(path)).merge("erb_check" => "0.0.1")))
+        next_snapshot(root)
+        status, output, runs = run_in(root, stand_in_snapshot, ["check"])
+        expect([status, runs]).to eq([0, 4]), output
+        expect(output).to include("Taking a snapshot of the app: erb_check 0.0.1 took it.\n")
       end
     end
 

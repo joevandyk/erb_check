@@ -38,7 +38,12 @@ module ErbCheck
       file = @config.output_path("snapshot.json")
       return "there is no #{@config.output}/snapshot.json" unless File.exist?(file)
 
-      changed = self.class.changed(@config, JSON.parse(File.read(file)))
+      snapshot = JSON.parse(File.read(file))
+      # Another version may record less than this one reads.
+      taken_by = snapshot["erb_check"]
+      return "erb_check #{taken_by} took it" if taken_by && taken_by != VERSION
+
+      changed = self.class.changed(@config, snapshot)
       "#{changed.first}#{" and #{changed.size - 1} more" if changed.size > 1} changed since it was taken" if changed.any?
     end
 

@@ -34,12 +34,20 @@ Unknown types, including unknown elements inside containers, remain unknown.
 A second run validates distinct type expressions outside the controller's lexical scope, rejecting
 private constants and incomplete generic types before they can cause generated-code errors.
 
-Supported values include `T.let`, constructors, model finders and signed method calls when
-Sorbet supplies a type. `@order = T.let(value, T.nilable(Order))` takes the declared type whatever the
+Supported values include `T.let`, constructors, model finders, signed method calls, locals,
+conditionals, blocks and `begin`/`rescue` when Sorbet supplies a type, since Sorbet types those in
+their own method. `@order = T.let(value, T.nilable(Order))` takes the declared type whatever the
 value is, even one Sorbet can't type; Sorbet itself requires an ivar declared outside `initialize` to be
-nilable. Their expressions must not depend on local variables or ivars, contain
-blocks or nested control flow, or use SQL projection calls (`select`, `reselect`, `find_by_sql`).
-Projected columns can exist at runtime without appearing in a model's nominal type.
+nilable. Values must not write an ivar, `return`, or use SQL projection calls (`select`, `reselect`,
+`find_by_sql`). Projected columns can exist at runtime without appearing in a model's nominal type.
+
+A value that reads another ivar (`@shop = @organization.shopify_store`) is typed from the type the
+execution analysis gives that ivar on each path reaching the assignment: the probe asks Sorbet about
+the value with each read standing for a value of that type, once per distinct combination. A path
+where a read ivar is unknown leaves the assignment unknown on that path. A value whose evaluation can
+write an ivar it reads, or that reads an ivar inside a block (which may run after the ivar changes),
+is not typed this way. Chains resolve over up to three more Sorbet runs (`@total = @order.total`,
+then `@label = @total.to_s`); a longer chain stays untyped past that.
 
 The execution analysis tracks assignments through supported branches, `respond_to` format blocks
 and calls to known controller methods. It records state at each literal `render`, and at implicit

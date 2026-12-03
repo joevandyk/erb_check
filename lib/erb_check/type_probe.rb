@@ -14,12 +14,14 @@ module ErbCheck
     def initialize(config, dir_name)
       @config = config
       @dir = config.output_path(dir_name)
+      @usable = {} # type expression => whether Sorbet accepted it, for every expression this probe has checked
     end
 
-    # `sites` is { app-relative path => [[key, value node], ...] }, the nodes parsed from the file as it is on disk.
+    # `sites` is { app-relative path => [[key, value node, text], ...] }, the nodes parsed from the file as it is on
+    # disk. `text`, when given, is asked about in the node's place; one node can be asked about in several texts.
     # Returns { key => type expression } for the values Sorbet types with an expression usable anywhere.
     def types(sites)
-      output, lines = run(sites.transform_values { |list| list.map { |key, node| [key, node, "T.reveal_type("] } })
+      output, lines = run(sites.transform_values { |list| list.map { |key, node, text| [key, node, "T.reveal_type(", text] } })
       found = {}
       output.each_line do |line|
         next unless (match = line.match(/\A(.+\.rb):(\d+): Revealed type: `([^`]+)`/))
@@ -54,17 +56,19 @@ module ErbCheck
     # The types Sorbet accepts outside the scope they came from. A valid display type may still name a private
     # constant or omit generic arguments.
     def usable(types)
-      return [] if types.empty?
-
-      FileUtils.mkdir_p(@dir)
-      file = File.join(@dir, "types.rb")
-      File.write(file, "# typed: true\n" + types.map { |type| "T.let(T.unsafe(nil), #{type})\n" }.join)
-      output, = Open3.capture2e(*@config.sorbet, file, "--no-error-count", chdir: @config.app_root)
-      rejected = output.each_line.filter_map do |line|
-        match = line.match(/\A(.+\.rb):(\d+): /)
-        match[2].to_i - 2 if match && File.expand_path(match[1], @config.app_root) == file
+      fresh = types.uniq.reject { |type| @usable.key?(type) }
+      if fresh.any?
+        FileUtils.mkdir_p(@dir)
+        file = File.join(@dir, "types.rb")
+        File.write(file, "# typed: true\n" + fresh.map { |type| "T.let(T.unsafe(nil), #{type})\n" }.join)
+        output, = Open3.capture2e(*@config.sorbet, file, "--no-error-count", chdir: @config.app_root)
+        rejected = output.each_line.filter_map do |line|
+          match = line.match(/\A(.+\.rb):(\d+): /)
+          match[2].to_i - 2 if match && File.expand_path(match[1], @config.app_root) == file
+        end
+        fresh.each_with_index { |type, index| @usable[type] = !rejected.include?(index) }
       end
-      types.each_with_index.filter_map { |type, index| type unless rejected.include?(index) }
+      types.select { |type| @usable[type] }
     ensure
       FileUtils.rm_rf(@dir)
     end
@@ -118,13 +122,19 @@ module ErbCheck
         generated = File.join(@dir, "#{Digest::SHA256.hexdigest(path)[0, 16]}.rb")
         out = +"# typed: true\n".b
         cursor = 0
-        file_sites.sort_by { |_, node| node.location.start_offset }.each do |key, node, prefix|
-          next if node.location.start_offset < cursor
+        file_sites.group_by { |_, node| node.location.start_offset }.sort_by(&:first).each do |start, group|
+          next if start < cursor
 
-          out << source.byteslice(cursor...node.location.start_offset)
-          out << prefix.b << "\n"
-          lines[[generated, out.count("\n")]] = key
-          out << node.slice.b << "\n)"
+          node = group.first[1]
+          out << source.byteslice(cursor...start)
+          out << "(" if group.size > 1
+          group.each_with_index do |(key, _, prefix, text), index|
+            out << "; " if index.positive?
+            out << prefix.b << "\n"
+            lines[[generated, out.count("\n")]] = key
+            out << (text || node.slice).b << "\n)"
+          end
+          out << ")" if group.size > 1
           cursor = node.location.end_offset
         end
         out << source.byteslice(cursor..)

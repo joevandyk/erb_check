@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- More controller ivars get types: values built from locals, conditionals, blocks and `begin`/`rescue`, and values
+  that read another ivar, typed from that ivar's type on each path that reaches them.
 - Controller ivars: a `rescue` clause starts from what held before its body, less the body's writes; `T.let`'s
   declared type wins whatever the value; a layout takes the literals each page it's rendered with assigns, and
   reads an ivar as nil on render paths that never assign it when the flow reached them all (`report` lists where).

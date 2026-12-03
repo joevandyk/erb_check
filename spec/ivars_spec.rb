@@ -124,6 +124,75 @@ RSpec.describe "controller ivars" do
     end
   end
 
+  it "types values built from locals, conditionals, blocks and rescues, which Sorbet types in their own method" do
+    controllers = { "IvarOrdersController" => <<~RUBY }
+      class IvarOrdersController < ActionController::Base
+        def show
+          order = Order.find(params[:id])
+          @from_local = order
+          @either = params[:x] ? Order.new : Other.new
+          @totals = [Order.new].map { |o| o.total }
+          @rescued = begin; Order.find(1); rescue StandardError; nil; end
+          @fallback = Order.find_by(id: 1) || Order.new
+        end
+      end
+    RUBY
+    view = "<%= @from_local.totl %>\n<%= @fallback.total %>\n<%= [@either, @totals, @rescued] %>\n"
+    flow_app(controllers, "ivar_orders/show" => view) do |root, data|
+      diagnostics, _, compiler, output = check(root, data)
+      expect(diagnostics.map { |d| [d.line, d.code] }).to eq([[1, "7003"]]), output
+      expect(inferred(compiler, "ivar_orders/show").first).to eq(
+        "@from_local" => "::Order", "@either" => "T.any(::Order, ::Other)", "@totals" => "T::Array[::Integer]",
+        "@rescued" => "T.nilable(::Order)", "@fallback" => "::Order",
+      )
+    end
+  end
+
+  it "types a value that reads another ivar from that ivar's type on the path, over several passes" do
+    controllers = { "IvarOrdersController" => <<~RUBY }
+      class IvarOrdersController < ActionController::Base
+        def show
+          @order = Order.find(params[:id])
+          @total = @order.total
+          @chain = @total.succ
+          @maybe = Order.find_by(id: 1)
+          @safe_total = @maybe&.total
+          @unknown = mystery
+          @from_unknown = @unknown.total
+          @in_block = [1].map { @order.total }
+          @rewritten = [@order.total, replace_order].first
+        end
+        private
+        def replace_order; @order = Other.new; 1; end
+      end
+    RUBY
+    view = "<%= [@total, @chain, @safe_total, @from_unknown, @in_block, @rewritten] %>\n<%= @chain.nope %>\n"
+    flow_app(controllers, "ivar_orders/show" => view) do |root, data|
+      diagnostics, _, compiler, output = check(root, data)
+      expect(diagnostics.map { |d| [d.line, d.message] }).to eq([[2, "Method `nope` does not exist on `Integer`"]]), output
+      types = inferred(compiler, "ivar_orders/show").first
+      expect(types).to include("@total" => "::Integer", "@chain" => "::Integer", "@safe_total" => "T.nilable(::Integer)")
+      expect(types.keys).not_to include("@from_unknown", "@in_block", "@rewritten")
+    end
+  end
+
+  it "keeps an unknown value unknown through a guard on it" do
+    controllers = { "IvarOrdersController" => <<~RUBY }
+      class IvarOrdersController < ActionController::Base
+        def show
+          @order = mystery
+          return redirect_to("/") unless @order
+          @other = Other.new
+        end
+      end
+    RUBY
+    flow_app(controllers, "ivar_orders/show" => "<%= @order.totl %>\n<%= @other.totl %>\n") do |root, data|
+      diagnostics, _, compiler, output = check(root, data)
+      expect(diagnostics.map { |d| [d.line, d.message] }).to eq([[2, "Method `totl` does not exist on `Other`"]]), output
+      expect(inferred(compiler, "ivar_orders/show").first).to eq("@other" => "::Other")
+    end
+  end
+
   it "uses inherited actions and Rails' ordered callbacks, only/except and skips" do
     controllers = {
       "IvarParentController" => <<~RUBY,
@@ -687,15 +756,15 @@ RSpec.describe "controller ivars" do
           @count = mystery
           @typed = Order.new
           @other = Order.new
-          @other = Other.new.total.then { 1 }
-          @read = @typed.total.to_s
+          @other = Order.select("orders.*")
+          @read = [1].map { @typed.total }
         end
         def edit
           @order = mystery
         end
       end
     RUBY
-    # @other's value isn't asked about (a block), nor @read's (it reads an ivar): no sig would type them.
+    # @other's value isn't asked about (a SQL projection), nor @read's (it reads an ivar in a block).
     views = { "ivar_orders/show" => "<%= @order %> <%= @order %> <%= @count %> <%= @typed %> <%= @other %> <%= @read %>\n",
               "ivar_orders/edit" => "<%= @order %>\n" }
     flow_app(controllers, views) do |root, data|
@@ -716,7 +785,8 @@ RSpec.describe "controller ivars" do
       class IvarOrdersController < ActionController::Base
         def show
           @source = Order.new
-          @declared = T.let(@source.only_order, Order)
+          # A value the probe skips without T.let: it reads an ivar inside a block.
+          @declared = T.let([1].map { @source.only_order }.first, Order)
           @maybe = T.let(params[:id], T.nilable(Order))
           @undeclared = @source.only_order
         end

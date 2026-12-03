@@ -25,6 +25,10 @@ module ErbCheck
     # { [controller, ivar] => Set of [file, line, value] }.
     attr_reader :untyped_writes
 
+    # Sorbet runs that type values reading other ivars (`@shop = @organization.shop`), each from the types the
+    # previous pass found; a chain longer than this stays untyped past its end.
+    PASSES = 3
+
     # The layout ivars read as nil on the render paths that never assign them: { controller => [ivar] }.
     attr_reader :assumed_nil
 
@@ -40,16 +44,38 @@ module ErbCheck
       @controllers = snapshot.fetch("controllers").to_h { |c| [c["name"], c] }
       @trees = {}
       @digests = {}
-      @records = Hash.new { |h, k| h[k] = [] }
-      @written = Hash.new { |h, k| h[k] = [] } # beside each record, what its state may have written
-      @untyped_writes = Hash.new { |h, k| h[k] = Set.new }
       @assumed_nil = {}
       @valid = @graph.rendering_controllers.filter_map { |name| @controllers[name] }.select { |c| fresh?(c["ivar_flow"]) }
       files = @valid.flat_map { |c| c["ivar_flow"]["sources"].keys }.uniq
-      probe = IvarTypes.new(config, files)
-      @types = probe.types
-      @probed = probe.probed
+      @probe = IvarTypes.new(config, files)
+      @types = @probe.types
+      # Every key below is [controller, ...]; `@owned` lists each controller's, so analyzing it again drops them.
+      @owned = Hash.new { |h, k| h[k] = Set.new }
+      @records = Hash.new { |h, k| @owned[k.first] << k; h[k] = [] }
+      @written = Hash.new { |h, k| @owned[k.first] << k; h[k] = [] } # beside each record, what its state may have written
+      @untyped_writes = Hash.new { |h, k| @owned[k.first] << k; h[k] = Set.new }
+      # controller name => { [file, offset, env] its analysis looked up and didn't find => the assignment }
+      @requests = {}
+      @asked = Set.new
       @valid.each { |controller| analyze(controller) }
+      # A controller's analysis reads only its own code and the types, so after a pass only the controllers that
+      # looked up a newly typed value can change. The others only learn which of their lookups Sorbet couldn't type.
+      PASSES.times do
+        pending = @requests.values.flat_map(&:keys).to_set - @asked
+        break if pending.empty?
+
+        @asked.merge(pending)
+        found = @probe.types_with(pending.to_a)
+        @types.merge!(found)
+        @valid.each do |controller|
+          answered = @requests[controller["name"]].slice(*pending)
+          if answered.keys.any? { |key| found.key?(key) }
+            analyze(controller)
+          else
+            answered.each_value { |ivar, write| @untyped_writes[[controller["name"], ivar]] << write }
+          end
+        end
+      end
     end
 
     # A graph edge without a modeled execution is unknown, even if another action sets the ivar. A template
@@ -167,6 +193,11 @@ module ErbCheck
       @controller = controller
       @metadata = controller.fetch("ivar_flow")
       @memo = {}
+      @effects = Hash.new { |h, k| h[k] = {}.compare_by_identity }
+      @assignments = {}
+      name = controller["name"]
+      @owned.delete(name)&.each { |key| [@records, @written, @untyped_writes].each { |found| found.delete(key) } }
+      @requests[name] = {}
       controller["actions"].each do |action|
         @stack = []
         implicit = [controller["name"], "#{controller['name']}##{action}"]
@@ -281,12 +312,13 @@ module ErbCheck
       when Prism::StatementsNode
         node.body.reduce(active) { |list, child| execute(child, list) }
       when Prism::InstanceVariableWriteNode
+        reads = @probe.reads(@file, node.location.start_offset)
+        # A value that can write an ivar it reads may read it before or after the write.
+        reads = nil if reads&.any? && !((found = effects(node.value)) && (found.last & reads).empty?)
         execute(node.value, active).map do |s|
           next s if s.returned
 
-          site = [@file, node.location.start_offset]
-          value = @types[site]
-          @untyped_writes[[@controller["name"], node.name.to_s]] << [@file, node.location.start_line, node.value.slice] if !value && @probed.include?(site)
+          value = assigned(node, reads, s.values)
           state(s.values.merge(node.name.to_s => value), s.rendered, s.returned, wrote(s.written, [node.name.to_s]))
         end
       when Prism::IfNode, Prism::UnlessNode
@@ -338,6 +370,28 @@ module ErbCheck
         clause = clause.subsequent
       end
       merge(body + rescues)
+    end
+
+    # The type Sorbet gave the assigned value, where the ivars it reads have the types `values` gives them. A value
+    # Sorbet was asked about and couldn't type is recorded for `report`.
+    def assigned(node, reads, values)
+      return if reads.nil?
+
+      if reads.empty?
+        key = [@file, node.location.start_offset]
+      else
+        env = reads.map { |name| [name, values[name]] }
+        return if env.any? { |_, type| type.nil? }
+
+        key = [@file, node.location.start_offset, env]
+      end
+      write = [@file, node.location.start_line, node.value.slice]
+      unless @types.key?(key) || @asked.include?(key) || reads.empty?
+        @requests[@controller["name"]][key] ||= [node.name.to_s, write]
+      end
+      type = @types[key]
+      @untyped_writes[[@controller["name"], node.name.to_s]] << write if type.nil? && (reads.empty? || @asked.include?(key))
+      type
     end
 
     def call(node, states)
@@ -506,7 +560,10 @@ module ErbCheck
     end
 
     # Ivars a node may read and write, itself or through app methods it calls; nil when unbounded.
-    def effects(node, seen = Set.new, method = @stack.last)
+    def effects(node, seen = nil, method = @stack.last)
+      # The same for every call within one controller, which re-reads the same values and conditions on every path.
+      return (@effects[method][node] ||= [effects(node, Set.new, method)]).first if seen.nil?
+
       reads, writes = Set.new, Set.new
       harmless_self = {}.compare_by_identity
       walk(node) do |n|
@@ -582,6 +639,10 @@ module ErbCheck
 
     # The values a method assigns to a local; a multiple assignment's whole right-hand side.
     def assignments(method, name)
+      @assignments[[method, name]] ||= local_values(method, name)
+    end
+
+    def local_values(method, name)
       found = definition(method)&.last
       return [] unless found
 
@@ -620,6 +681,9 @@ module ErbCheck
     end
 
     def merge(states)
+      # One state merges to itself unless it holds an unknown value, which joining drops.
+      return states if states.size < 2 && states.none? { |s| s.values.value?(nil) }
+
       states.group_by { |s| [s.rendered, s.returned] }.map do |(rendered, returned), group|
         written = group.map(&:written).reduce { |a, b| a == ALL || b == ALL ? ALL : a | b }
         state(join_values(group.map(&:values)), rendered, returned, written)

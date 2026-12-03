@@ -253,7 +253,9 @@ module ErbCheck
         execute(node.arguments, active).map { |s| state(s.values, s.rendered, true) }
       when Prism::CallNode
         call(node, active)
-      when Prism::BeginNode, Prism::WhileNode, Prism::UntilNode, Prism::ForNode, Prism::CaseNode,
+      when Prism::BeginNode
+        node.ensure_clause || contains?(node, Prism::RetryNode) ? unknown(node, active) : rescued(node, active)
+      when Prism::WhileNode, Prism::UntilNode, Prism::ForNode, Prism::CaseNode,
            Prism::CaseMatchNode, Prism::MultiWriteNode, Prism::InstanceVariableOrWriteNode,
            Prism::InstanceVariableAndWriteNode, Prism::InstanceVariableOperatorWriteNode,
            Prism::YieldNode, Prism::SuperNode, Prism::ForwardingSuperNode,
@@ -263,6 +265,26 @@ module ErbCheck
         node.compact_child_nodes.reduce(active) { |list, child| execute(child, list) }
       end
       merge(stopped + result)
+    end
+
+    # `begin ... rescue ... else ... end`. A rescue can start anywhere in the body, so it runs from the state the
+    # body began with, less every ivar the body may write.
+    def rescued(node, states)
+      body = execute(node.else_clause, execute(node.statements, states))
+      return body unless node.rescue_clause
+
+      writes = effects(node.statements)&.last
+      start = states.map { |s| state(writes ? s.values.except(*writes) : {}, s.rendered, s.returned) }
+      clause = node.rescue_clause
+      rescues = []
+      while clause
+        # `rescue => @error` writes the ivar.
+        reference = clause.reference
+        entered = reference && !reference.is_a?(Prism::LocalVariableTargetNode) ? unknown(reference, start) : start
+        rescues.concat(execute(clause.statements, entered))
+        clause = clause.subsequent
+      end
+      merge(body + rescues)
     end
 
     def call(node, states)

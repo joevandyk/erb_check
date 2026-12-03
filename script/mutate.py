@@ -108,6 +108,11 @@ ROWS = [
   ("quoted literal with parentheses left unwidened", G+"type_probe.rb", '      text = text.gsub(/\\b(String|Integer|Float|Symbol)\\((?:"(?:[^"\\\\]|\\\\.)*"|:"(?:[^"\\\\]|\\\\.)*"|[^()"]*)\\)/) { Regexp.last_match(1) }', '      text = text.gsub(/\\b(?:String|Integer|Float|Symbol)\\([^()]*\\)/) { |s| s.split("(").first }', 1),
   ("templateless actions join the layout", G+"ivar_flow.rb", "controller == name && (caller.match?(/:\\d+\\z/) || @graph.implicitly_rendered?(caller))", "controller == name", 1),
   ("T.let ignored", G+"ivar_types.rb", "return declared?(node.value) || safe_value?(node.value) ? [node] : []", "return safe_value?(node.value) ? [node] : []", 1),
+  ("rescue starts after the body", G+"ivar_flow.rb", "      start = states.map { |s| state(writes ? s.values.except(*writes) : {}, s.rendered, s.returned) }", "      start = body", 1),
+  ("rescue keeps the body's writes", G+"ivar_flow.rb", "state(writes ? s.values.except(*writes) : {}, s.rendered, s.returned)", "state(s.values, s.rendered, s.returned)", 1),
+  ("ensure modeled", G+"ivar_flow.rb", "node.ensure_clause || contains?(node, Prism::RetryNode) ? unknown", "contains?(node, Prism::RetryNode) ? unknown", 1),
+  ("rescue into an ivar ignored", G+"ivar_flow.rb", "reference && !reference.is_a?(Prism::LocalVariableTargetNode) ? unknown(reference, start) : start", "start", 1),
+  ("rescue unknown", G+"ivar_flow.rb", ": rescued(node, active)", ": unknown(node, active)", 1),
 ]
 only = sys.argv[1:]
 missed = []

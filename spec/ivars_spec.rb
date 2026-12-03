@@ -729,4 +729,41 @@ RSpec.describe "controller ivars" do
       expect(inferred(compiler, "ivar_orders/show").first).not_to include("@undeclared")
     end
   end
+
+  it "renders from a rescue clause with what held when the method began, less what its body writes" do
+    controllers = { "IvarOrdersController" => <<~RUBY }
+      class IvarOrdersController < ActionController::Base
+        before_action :set_order
+        def edit; @note = Order.new; end
+        def update
+          @note = Order.new
+          mystery
+          redirect_to "/"
+        rescue ArgumentError => @error
+          render :edit
+        rescue StandardError
+          @order = Order.new
+          render :edit
+        end
+        def destroy
+          mystery
+        rescue StandardError
+          retry
+        ensure
+          render :gone
+        end
+        private
+        def set_order; @order = Order.new; @error = Order.new; end
+      end
+    RUBY
+    views = { "ivar_orders/edit" => "<%= @order.totl %>\n<%= @note.totl %>\n<%= @error %>\n", "ivar_orders/gone" => "<%= @order.totl %>\n" }
+    flow_app(controllers, views) do |root, data|
+      diagnostics, _, compiler, output = check(root, data)
+      # Both rescues keep the callback's @order; the body may not have written @note yet.
+      expect(inferred(compiler, "ivar_orders/edit")).to eq([{ "@order" => "::Order" }])
+      expect(diagnostics.map { |d| [d.path.delete_prefix("app/views/"), d.line] }).to eq([["ivar_orders/edit.html.erb", 1]]), output
+      # A retry or an ensure stays unknown.
+      expect(inferred(compiler, "ivar_orders/gone")).to eq([{}])
+    end
+  end
 end

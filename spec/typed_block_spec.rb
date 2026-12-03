@@ -194,6 +194,8 @@ RSpec.describe "typed locals" do
         # Its RBS, `::A | ::B & (::C | ::D)`, would end a line inside `locals:` with `)`.
         "app/views/widgets/_ending.html.erb" => "<%# locals: (widget:) -%>\n<%# locals_sig: widget: T.any(::A, T.all(::B, T.any(::C, ::D))) %>\n",
         "app/views/widgets/_untouched.html.erb" => "<%# locals: (widget:) -%>\n",
+        # A default ending in a call would end the block's last line with `)`.
+        "app/views/widgets/_default.html.erb" => "<%# locals: (widget:, size: Integer(\"1\")) -%>\n<%# locals_sig: widget: ::Widget %>\n",
         "app/views/widgets/_both.html.erb" => "#{TYPED_CARD}<%# locals_sig: sig { params(widget: ::Widget).void } %>\n",
       }
     end
@@ -226,8 +228,9 @@ RSpec.describe "typed locals" do
           "Can't convert app/views/widgets/_proc.html.erb: the type of callback can't be written in RBS: RBS can't express `T.proc.void`",
           "Can't convert app/views/widgets/_garbage.html.erb: its locals_sig isn't a list of `name: Type`",
           "Can't convert app/views/widgets/_both.html.erb: its `locals:` has `#:` types already",
-          "Can't convert app/views/widgets/_ending.html.erb: Rails 8.1 stops reading `locals:` at a `)` ending a line, as the type of widget would",
-          "4 templates to convert; 4 can't be",
+          "Can't convert app/views/widgets/_ending.html.erb: Rails 8.1 would stop reading `locals:` at the `)` ending `#: ::A | ::B & (::C | ::D)`",
+          "Can't convert app/views/widgets/_default.html.erb: Rails 8.1 would stop reading `locals:` at the `)` ending `size: Integer(\"1\")`",
+          "4 templates to convert; 5 can't be",
         )
         expect(File.read(File.join(root, "app/views/widgets/_card.html.erb"))).to eq(SIG_CARD)
       end

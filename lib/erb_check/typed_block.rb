@@ -49,11 +49,8 @@ module ErbCheck
     # Refuses a rewrite Rails or erb_check would read other than as intended.
     def self.check(written, types)
       contracts = Contracts.new(written)
-      if contracts.uncompilable_locals_line
-        ending = types.select { |_, type| type.end_with?(")") }
-        return refused("Rails 8.1 stops reading `locals:` at a `)` ending a line, as the type of #{ending.keys.join(', ')} would") if ending.any?
-
-        return refused("Rails couldn't compile the typed `locals:`")
+      if (line = contracts.uncompilable_locals_line)
+        return refused("Rails 8.1 would stop reading `locals:` at the `)` ending `#{written.lines[line - 1].strip}`")
       end
       problem = contracts.problems.first
       return refused("erb_check would report: #{problem.message}") if problem

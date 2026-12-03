@@ -51,7 +51,8 @@ module ErbCheck
 
     def compile
       build_graph
-      @ivar_flow = IvarFlow.new(@config, @snapshot, @graph, view_writes:)
+      writes = view_writes
+      @ivar_flow = IvarFlow.new(@config, @snapshot, @graph, view_writes: writes, page_writes:, nested_writes: writes && nested_writes)
       out = @config.output_path("generated")
       FileUtils.rm_rf(out)
       @templates.each do |template|
@@ -395,6 +396,47 @@ module ErbCheck
       names = @templates.flat_map { |t| ivar_nodes(t.path, @sources.fetch(t.path)).last }
       helpers.each { |source| names.concat(ivar_accesses(Prism.parse(source).value).last) }
       names.to_set
+    end
+
+    # Each template's own ivar writes: { ivar => the type of the literal it's assigned }, nil for an ivar written
+    # any other way (in a branch or block, from a non-literal, `||=`) or by more than one statement form.
+    def page_writes
+      @templates.to_h do |template|
+        tree = Prism.parse(::Herb.extract_ruby(@sources.fetch(template.path))).value
+        top = tree.statements.body
+        writes = Hash.new { |h, k| h[k] = [] }
+        visit = lambda do |node|
+          writes[node.name.to_s] << node if node.class.name.start_with?("Prism::InstanceVariable") &&
+                                            !node.is_a?(Prism::InstanceVariableReadNode) && node.respond_to?(:name)
+          node.compact_child_nodes.each { |child| visit.call(child) }
+        end
+        visit.call(tree)
+        [template.path, writes.transform_values do |nodes|
+          types = nodes.map { |n| n.is_a?(Prism::InstanceVariableWriteNode) && top.include?(n) && literal_type(n.value) }
+          types.all? ? types.last : nil
+        end]
+      end
+    end
+
+    def literal_type(node)
+      case node
+      when Prism::StringNode, Prism::InterpolatedStringNode then "::String"
+      when Prism::SymbolNode, Prism::InterpolatedSymbolNode then "::Symbol"
+      when Prism::IntegerNode then "::Integer"
+      when Prism::FloatNode then "::Float"
+      when Prism::TrueNode, Prism::FalseNode then "T::Boolean"
+      when Prism::NilNode then "::NilClass"
+      end
+    end
+
+    # The ivars a page's layout can't rely on the page for: those view helpers write, and those written by a
+    # template another template renders (a partial, or a page rendered from a view).
+    def nested_writes
+      helpers = Dir.glob("app/helpers/**/*.rb", base: @config.app_root).flat_map do |f|
+        ivar_accesses(Prism.parse(File.read(@config.path(f))).value).last
+      end
+      nested = @templates.select { |t| t.partial? || @graph.usages(t.path).any? { |u| u.caller.match?(/\.h?erb:\d+\z/) } }
+      (helpers + nested.flat_map { |t| ivar_nodes(t.path, @sources.fetch(t.path)).last }).to_set
     end
 
     def header(writer, contracts, digest:, context:, controllers:, locals:, ivars:)

@@ -25,11 +25,15 @@ module ErbCheck
     # { [controller, ivar] => Set of [file, line, value] }.
     attr_reader :untyped_writes
 
-    # `view_writes` are the ivars a template or view helper may write, which a partial or layout can't take from
-    # the template that renders it; nil when a view may write any.
-    def initialize(config, snapshot, graph, view_writes: Set.new)
+    # `view_writes` are the ivars a template or view helper may write, which a partial can't take from the
+    # template that renders it; nil when a view may write any. A layout follows the page it's rendered with:
+    # `page_writes` is each template's own writes ({ ivar => literal's type, or nil when it can't be typed }), and
+    # `nested_writes` the ivars a helper or a template rendered by a template may write.
+    def initialize(config, snapshot, graph, view_writes: Set.new, page_writes: {}, nested_writes: Set.new)
       @config, @graph = config, graph
       @view_writes = view_writes
+      @page_writes = page_writes
+      @nested_writes = nested_writes
       @controllers = snapshot.fetch("controllers").to_h { |c| [c["name"], c] }
       @trees = {}
       @digests = {}
@@ -58,7 +62,7 @@ module ErbCheck
         elsif (renderer = usage.caller[/\A(.+\.h?erb):\d+\z/, 1])
           [viewed(types_for(renderer, controller, seen + [path]))]
         elsif usage.caller == "#{controller} layout"
-          [viewed(layout_values(controller))]
+          [layout_values(controller)]
         else
           return {}
         end
@@ -72,31 +76,57 @@ module ErbCheck
       @view_writes ? values.except(*@view_writes) : {}
     end
 
-    # What every render of the controller has in common, when the flow ran every render in its code: a layout is
-    # rendered with any of them. An action renders implicitly only when it has a template.
+    # What every page the controller renders in a layout leaves when the layout runs, when the flow ran every
+    # render in its code: the ivars the controller set, and those the page itself assigns a literal.
     def layout_values(name)
-      (@layout_values ||= {})[name] ||= if complete?(name)
-        renders = @records.select do |(controller, caller), _|
-          controller == name && (caller.match?(/:\d+\z/) || @graph.implicitly_rendered?(caller))
-        end
-        join_values(renders.values.flatten(1))
-      else
-        {}
+      (@layout_values ||= {})[name] ||= begin
+        sites = layout_sites(name) if @view_writes
+        sites ? layout_join(layout_renders(name, sites)) : {}
       end
     end
 
-    def complete?(name)
-      metadata = @controllers[name]["ivar_flow"]
-      metadata && metadata["sources"].keys.all? do |file|
-        found = true
+    # [values, written] for each page render in a layout: implicit renders of actions with a template, and
+    # render calls that can use one.
+    def layout_renders(name, sites)
+      @records.flat_map do |key, list|
+        controller, caller = key
+        next [] unless controller == name && (sites.include?(caller) || @graph.implicitly_rendered?(caller))
+
+        pages = @graph.pages(name, caller)
+        list.each_with_index.flat_map do |values, i|
+          written = @written[key][i]
+          # A render whose page erb_check can't see may have run any view's writes.
+          next [[values.except(*@view_writes), ALL]] if pages.empty?
+
+          pages.map do |page|
+            writes = @page_writes.fetch(page, {})
+            unknown = writes.select { |_, type| type.nil? }.keys + @nested_writes.to_a
+            [values.merge(writes.compact).except(*unknown), wrote(written, writes.keys + @nested_writes.to_a)]
+          end
+        end
+      end
+    end
+
+    def layout_join(renders)
+      join_values(renders.map(&:first))
+    end
+
+    # The render calls in the controller's code that can render a layout, or nil when the flow didn't run one.
+    def layout_sites(name)
+      metadata = @controllers[name]["ivar_flow"] or return
+      sites = Set.new
+      metadata["sources"].each_key do |file|
         walk(Prism.parse_file(@config.path(file)).value) do |n|
           next unless n.is_a?(Prism::CallNode) && %i[render render_to_string].include?(n.name) &&
                       (n.receiver.nil? || n.receiver.is_a?(Prism::SelfNode)) && layout?(n)
 
-          found &&= @records.key?([name, "#{@config.path(file)}:#{n.location.start_line}"])
+          site = "#{@config.path(file)}:#{n.location.start_line}"
+          return unless @records.key?([name, site])
+
+          sites << site
         end
-        found
       end
+      sites
     end
 
     # Whether a controller's render can render a layout: not a partial, data or text, nor `layout: false`.

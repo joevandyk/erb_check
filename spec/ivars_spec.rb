@@ -776,4 +776,41 @@ RSpec.describe "controller ivars" do
       expect(inferred(compiler, "ivar_orders/destroy")).to eq([{}])
     end
   end
+
+  it "gives a layout the literals every page it's rendered with assigns" do
+    controllers = {
+      "IvarPagesController" => <<~RUBY,
+        class IvarPagesController < ActionController::Base
+          def show; @order = Order.new; end
+          def edit; end
+        end
+      RUBY
+      "IvarOtherController" => <<~RUBY,
+        class IvarOtherController < ActionController::Base
+          before_action :flag
+          def index; end
+          def show; render params[:page]; end
+          private
+          def flag; @flagged = Order.new; end
+        end
+      RUBY
+    }
+    views = {
+      "ivar_other/index" => "<p>index</p>\n", "layouts/ivar_other" => "<%= @flagged %>\n",
+      "ivar_pages/show" => "<% @page_title = \"Show\" %><% @count = 1 %><% @branch = 1 if true %><% @computed = @order %>" \
+                           "<% @shared = 1 %><%= render 'ivar_pages/part' %>\n",
+      "ivar_pages/edit" => "<% @page_title = \"Edit \#{1}\" %><% @count = :two %><% @branch = 1 %><% @computed = 1 %><% @shared = 1 %>" \
+                           "<% @flagged = 1 %>\n",
+      "ivar_pages/_part" => "<% @shared = 2 %>\n",
+      "layouts/ivar_pages" => "<%= @page_title.nope %>\n<%= @count %>\n<%= @branch %>\n<%= @computed %>\n<%= @shared %>\n",
+    }
+    flow_app(controllers, views) do |root, data|
+      diagnostics, _, compiler, output = check(root, data)
+      # A branch, a non-literal and a partial's write leave their ivars unknown.
+      expect(inferred(compiler, "layouts/ivar_pages")).to eq([{ "@page_title" => "::String", "@count" => "T.any(::Integer, ::Symbol)" }])
+      expect(diagnostics.map { |d| [d.path.delete_prefix("app/views/"), d.line] }).to eq([["layouts/ivar_pages.html.erb", 1]]), output
+      # A page erb_check can't see may assign anything a view assigns.
+      expect(inferred(compiler, "layouts/ivar_other")).to eq([{}])
+    end
+  end
 end

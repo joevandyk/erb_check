@@ -842,8 +842,28 @@ RSpec.describe "controller ivars" do
           def show; end
         end
       RUBY
+      "IvarNilAroundController" => <<~RUBY,
+        class IvarNilAroundController < ActionController::Base
+          around_action :wrap
+          def index; @hide_nav = Order.new; end
+          def show; end
+          private
+          def wrap; yield; end
+        end
+      RUBY
+      "IvarNilInitController" => <<~RUBY,
+        class IvarNilInitController < ActionController::Base
+          def initialize; super; end
+          def index; @hide_nav = Order.new; end
+          def show; end
+        end
+      RUBY
     }
     views = {
+      "ivar_nil_around/index" => "<p>index</p>\n", "ivar_nil_around/show" => "<p>show</p>\n",
+      "layouts/ivar_nil_around" => "<%= @hide_nav %>\n",
+      "ivar_nil_init/index" => "<p>index</p>\n", "ivar_nil_init/show" => "<p>show</p>\n",
+      "layouts/ivar_nil_init" => "<%= @hide_nav %>\n",
       "ivar_nil/index" => "<p>index</p>\n", "ivar_nil/show" => "<% @paged = @title %>\n",
       "layouts/ivar_nil" => "<%= @hide_nav.nope %>\n<%= @title %>\n<%= @mixed %>\n<%= @paged %>\n<%= @never %>\n" \
                             "<% @own = 1 %><%= @own %>\n<%= @both %>\n",
@@ -860,8 +880,10 @@ RSpec.describe "controller ivars" do
       expect(diagnostics.select(&:template?).map { |d| [d.path.delete_prefix("app/views/"), d.line] }.uniq).to eq(
         [["layouts/ivar_nil.html.erb", 1]]
       ), output
-      # A callback erb_check can't follow may assign anything.
+      # A callback erb_check can't follow, an around callback or an app initializer may assign anything.
       expect(inferred(compiler, "layouts/ivar_nil_all")).to eq([{}])
+      expect(inferred(compiler, "layouts/ivar_nil_around")).to eq([{}])
+      expect(inferred(compiler, "layouts/ivar_nil_init")).to eq([{}])
       expect(compiler.assumed_nil).to eq({ "IvarNilController" => %w[@hide_nav @title] })
       File.write(File.join(root, ".erbcheck.yml"), YAML.dump("roots" => %w[app/views], "route_helper_modules" => [],
                                                              "sorbet" => [sorbet_binary, "--no-config", "--silence-dev-message", "--dir", "."]))

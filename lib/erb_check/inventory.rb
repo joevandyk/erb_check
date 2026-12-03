@@ -14,6 +14,15 @@ module ErbCheck
       end
     end
 
+    # The templates matching any of `patterns` (paths, directories or globs), or all of them when none are given.
+    def matching(patterns)
+      templates.select do |template|
+        patterns.empty? || patterns.any? do |p|
+          File.fnmatch?(p, template.path, File::FNM_PATHNAME | File::FNM_EXTGLOB) || template.path.start_with?("#{p.chomp('/')}/")
+        end
+      end
+    end
+
     def source(template)
       File.read(File.join(@app_root, template.path))
     end

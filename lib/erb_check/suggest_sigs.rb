@@ -1,23 +1,21 @@
 # frozen_string_literal: true
 
 module ErbCheck
-  # A locals_sig for each template that declares strict locals without one, from the types Sorbet gives the values
-  # its literal callers pass. A local is typed only when every caller passes it a typed value and they agree; it's
+  # Types for the locals of each template that declares strict locals without typing them, from the types Sorbet
+  # gives the values its literal callers pass. A local is typed only when every caller passes it a typed value and they agree; it's
   # nilable when a caller can pass nil or its default is nil. Every other local is left out, with the reason.
   class SuggestSigs
-    # `line` is where the locals declaration ends; `text` is the line to insert after it, nil when no local is typed.
-    Suggestion = Data.define(:path, :line, :text, :notes)
+    # `line` is the template's `locals:` line; `types` is { name => type expression }, empty when no local is typed.
+    Suggestion = Data.define(:path, :line, :types, :notes)
 
     # The templates to suggest for, limited to `patterns` (paths, directories or globs) when any are given.
     def self.targets(config, patterns)
       inventory = Inventory.new(config.app_root, config.roots)
-      inventory.templates.filter_map do |template|
+      inventory.matching(patterns).filter_map do |template|
         path = template.path
-        next unless patterns.empty? || patterns.any? { |p| File.fnmatch?(p, path, File::FNM_PATHNAME | File::FNM_EXTGLOB) || path.start_with?("#{p.chomp('/')}/") }
-
         source = inventory.source(template)
         contracts = Contracts.new(source)
-        next if contracts.ignore_reason || source.match?(Contracts::LOCALS_SIG) || config.contract(path)&.key?("locals_sig")
+        next if contracts.ignore_reason || source.match?(Contracts::LOCALS_SIG) || contracts.typed_block.any? || config.contract(path)&.key?("locals_sig")
 
         path if contracts.strict_locals && contracts.params.any? { |p| p.kind != :rest }
       end
@@ -43,15 +41,34 @@ module ErbCheck
       end
     end
 
+    # Writes each suggestion's types into its template's `locals:` as a typed block, or on a Rails that reads
+    # `locals:` only on one line, as a locals_sig line after it. Returns [path, reason] for each it couldn't write.
     def self.write(config, suggestions)
-      suggestions.select(&:text).each do |s|
+      suggestions.reject { |s| s.types.empty? }.filter_map do |s|
         file = config.path(s.path)
-        source = File.read(file)
-        lines = source.lines
-        lines[s.line - 1] = lines[s.line - 1].chomp + "\n" if lines[s.line - 1]
-        lines.insert(s.line, "#{s.text}\n")
-        File.write(file, lines.join)
+        source = File.binread(file)
+        if Contracts.multiline?
+          result = TypedBlock.rewrite(source, s.types)
+          next [s.path, result.reason] unless result.source
+
+          File.binwrite(file, result.source)
+        else
+          File.binwrite(file, with_locals_sig(source, s.types))
+        end
+        nil
       end
+    end
+
+    def self.with_locals_sig(source, types)
+      match = source.match(Contracts::STRICT_LOCALS)
+      close = source.index("%>", match.end(0))
+      indent = source.byteslice(TypedBlock.line_start(source, match.begin(0)), source.bytesize)[/\A[ \t]*/]
+      trim = source.byteslice(close - 1, 1) == "-" ? "-" : ""
+      lines = source.lines
+      line = source.byteslice(0, close).count("\n") + 1
+      lines[line - 1] = lines[line - 1].chomp + "\n"
+      lines.insert(line, "#{indent}<%# locals_sig: sig { params(#{types.map { |n, t| "#{n}: #{t}" }.join(', ')}).void } #{trim}%>\n")
+      lines.join
     end
 
     private
@@ -115,15 +132,9 @@ module ErbCheck
     end
 
     def suggestion(path, typed, notes)
-      source = File.read(@config.path(path))
-      match = source.match(Contracts::STRICT_LOCALS)
-      close = source.index("%>", match.end(0))
-      line_start = (source.rindex("\n", match.begin(0)) || -1) + 1
-      indent = source[line_start..][/\A[ \t]*/]
-      trim = source[close - 1] == "-" ? "-" : ""
-      params = typed.map { |name, type| "#{name}: #{type}" }.join(", ")
-      Suggestion.new(path:, line: source[0..close].count("\n") + 1, notes:,
-                     text: typed.empty? ? nil : "#{indent}<%# locals_sig: sig { params(#{params}).void } #{trim}%>")
+      source = File.binread(@config.path(path))
+      line = source.byteslice(0, source.match(Contracts::STRICT_LOCALS).begin(0)).count("\n") + 1
+      Suggestion.new(path:, line:, types: typed, notes:)
     end
 
     def listed(callers)

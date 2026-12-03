@@ -71,7 +71,7 @@ RSpec.describe "erb_check check on Ruby callers" do
   it "reports a value a controller or helper passes that the partial's locals_sig rejects, at the value's line" do
     with_app(ruby_caller_files) do |root|
       _, findings, compiler, = check(root, ruby_caller_snapshot)
-      card = "app/views/widgets/_card.html.erb's locals_sig declares [ERB1004]"
+      card = "app/views/widgets/_card.html.erb's locals declare [ERB1004]"
       expect(findings).to contain_exactly(
         "app/controllers/widgets_controller.rb:5: Expected `Widget` but found `String(\"nope\")` for argument `widget`, which #{card}",
         "app/controllers/widgets_controller.rb:8: Expected `T::Enumerable[Widget]` but found `[Integer(1), Integer(2)]` " \
@@ -116,7 +116,7 @@ RSpec.describe "erb_check check on Ruby callers" do
       _, findings, compiler, = check(root, data)
       expect(findings).to include(
         "app/controllers/concerns/widget_cards.rb:4: Expected `Widget` but found `String(\"from a concern\")` for argument " \
-        "`widget`, which app/views/widgets/_card.html.erb's locals_sig declares [ERB1004]",
+        "`widget`, which app/views/widgets/_card.html.erb's locals declare [ERB1004]",
       )
       concern = compiler.graph.usages("app/views/widgets/_card.html.erb").select { |u| u.caller.end_with?("widget_cards.rb:4") }
       expect(concern.map(&:controller)).to eq(["WidgetsController"])

@@ -134,10 +134,11 @@ module ErbCheck
         @skipped[template.path] = reason
         return []
       end
-      if (line = contracts.malformed_locals_sig_line)
-        @findings << Finding.new(path: template.path, line:, column: 0, code: "ERB1003",
-                                 message: "Write locals_sig as `sig { params(name: Type, ...).void }`")
+      contracts.problems.each do |problem|
+        @findings << Finding.new(path: template.path, line: problem.line, column: 0, code: problem.code, message: problem.message)
       end
+      # Rails can't render it, so there's nothing to check.
+      return [] if contracts.uncompilable_locals_line
 
       if (component = @components[template.path])
         return [program(template, source, contracts, context: nil, controllers: [], locals: nil, receiver: component)].compact
@@ -149,8 +150,8 @@ module ErbCheck
       end
     end
 
-    # The class a caller's values are checked against: one identity method per local the template's
-    # locals_sig types, with that type copied from the template. Nil when nothing is typed.
+    # The class a caller's values are checked against: one identity method per local the template
+    # types, with that type copied from the template. Nil when nothing is typed.
     def local_types(template)
       source = @sources.fetch(template.path)
       contracts = Contracts.new(source, external: @config.contract(template.path))
@@ -240,7 +241,7 @@ module ErbCheck
       "#{local_types_class(callee)}.check_#{'each_' if kind == :each}#{name}("
     end
 
-    # ERB1004 for each value the app's controllers and helpers pass to a local that a template's locals_sig doesn't
+    # ERB1004 for each value the app's controllers and helpers pass to a local that a template's types don't
     # accept. Sorbet judges each value where it's written, in a copy of its file.
     def ruby_value_findings
       sites = Hash.new { |h, k| h[k] = [] }
@@ -253,7 +254,7 @@ module ErbCheck
       files = [File.join(@config.output, "contexts.rbi"), *@local_type_programs.map { |p| p.unit.generated }]
       TypeProbe.new(@config, "caller_checks").errors(sites, files).flat_map do |(path, line, callee), messages|
         messages.map do |message|
-          Finding.new(path:, line:, column: 0, code: "ERB1004", message: "#{message}, which #{callee}'s locals_sig declares")
+          Finding.new(path:, line:, column: 0, code: "ERB1004", message: "#{message}, which #{callee}'s locals declare")
         end
       end
     end
@@ -499,7 +500,7 @@ module ErbCheck
         writer.synthetic("  end\n")
       end
       span = contracts.strict_locals
-      if contracts.locals_sig && span
+      if contracts.typed? && span
         # Sorbet wants a sig's parameters in the method's order, so each local is written where it's declared.
         names = contracts.params.map(&:name)
         types = contracts.typed_params
@@ -513,8 +514,9 @@ module ErbCheck
       writer.synthetic("  def __erbcheck_render(local_assigns, output_buffer")
       if span
         unless span.text.strip.empty?
+          # As Rails does, so the block parameter follows the last local on its line.
           writer.synthetic(", ")
-          writer.contract(span)
+          writer.contract(Contracts::Span.new(offset: span.offset, text: span.text.rstrip))
         end
       else
         locals.each { |name| writer.synthetic(", #{name}:") }

@@ -46,8 +46,9 @@ app/controllers/orders_controller.rb:40: Renders app/views/orders/_card.html.erb
   callback chain establish them before rendering. Inherited actions, callback order and filters, skips,
   early responses, `respond_to` blocks and literal renders participate, and guards such as
   `return redirect_to(orders_path) unless @order` narrow nil away. A partial gets the types every template
-  rendering it has, and a layout what every render of its controller has in common, less the ivars views and
-  helpers write. Different types reaching one template form a union; a missing fact stays `T.untyped`. [Supported cases and limits](docs/controller-ivars.md).
+  rendering it has, and a layout what every render of its controller has in common, with the literals each page
+  assigns and nil where a path never assigns the ivar. `rescue` clauses and `T.let` declarations count. Different
+  types reaching one template form a union; a missing fact stays `T.untyped`. [Supported cases and limits](docs/controller-ivars.md).
 - **Output identical to Rails.** Templates compile with Rails' own Erubi handler, or with Herb for the
   formats your app compiles with Herb, byte for byte: Rails main's Herb handler, or ReActionView's with
   `config.intercept_erb = true`. `.html.herb` templates compile with Herb.

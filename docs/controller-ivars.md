@@ -35,7 +35,9 @@ A second run validates distinct type expressions outside the controller's lexica
 private constants and incomplete generic types before they can cause generated-code errors.
 
 Supported values include `T.let`, constructors, model finders and signed method calls when
-Sorbet supplies a type. Their expressions must not depend on local variables or ivars, contain
+Sorbet supplies a type. `@order = T.let(value, T.nilable(Order))` takes the declared type whatever the
+value is, even one Sorbet can't type; Sorbet itself requires an ivar declared outside `initialize` to be
+nilable. Their expressions must not depend on local variables or ivars, contain
 blocks or nested control flow, or use SQL projection calls (`select`, `reselect`, `find_by_sql`).
 Projected columns can exist at runtime without appearing in a model's nominal type.
 
@@ -53,7 +55,11 @@ or remove ivars or run code chosen at runtime (`send`, `public_send`, `instance_
 `sign_out` (they set `@current_<scope>`), an action inherited from a library, and any call when the
 app defines `method_missing`. These forget every fact.
 
-A block, loop, `case`, `begin`/`rescue`, `||=` or `super` forgets only the ivars it can write,
+A `rescue` clause starts from what held when its `begin` (or method body) began, less the ivars the
+body can write, so a clause that renders gets what the body couldn't have changed. A `begin` with
+`ensure` or `retry`, and a `rescue => @error` clause, are handled like the forms below.
+
+A block, loop, `case`, `begin` with `ensure` or `retry`, `||=` or `super` forgets only the ivars it can write,
 itself or through the app methods it calls (for `super`, every other app definition of the method).
 It forgets every fact if it hands `self` to another object, calls a closure through a local, or calls
 an app method with no `def` (an `attr_writer`, `delegate`).
@@ -78,7 +84,16 @@ existing signatures; no directory name implies that `current_user` is present.
 A partial rendered by a template gets the types that template has, joined over every template and
 controller render that reaches it, so a partial rendered by a partial or a layout inherits too. A layout
 gets what every render of its controller has in common: each render the flow ran, and each action that
-renders a template.
+renders a template. Pages render before their layout, so each render first takes the page's own writes:
+an ivar the page assigns a literal (a string, symbol, number, boolean or nil) at the top level, and
+nowhere else, has that literal's type; any other write the page makes, or a template it renders with
+`render template:` makes, leaves the ivar unknown for that render.
+
+An ivar Ruby never assigned reads as nil. When the flow reached every layout render of a controller, an
+ivar some render paths assign reads as nil on the paths that never write it, so `@hide_nav = true` in one
+action gives the layout `T.nilable(T::Boolean)`. A path the flow can't bound (an around callback, a
+dynamic call, `self` handed to another object) or one that wrote the ivar with a value Sorbet couldn't
+type keeps it unknown. `report` lists each controller and ivar where this applies.
 
 Controllers with the same helpers share a generated program only when the types used by that
 template also agree. Controller ivars are declared in a synthetic initializer, separate from
@@ -87,12 +102,14 @@ the engine output and source map. ViewComponent initializers and types are untou
 ## Deliberately untyped
 
 - A template with no known rendering action, an unknown incoming render edge, or stale source metadata.
-- An ivar a template or an `app/helpers` module writes, in a partial or layout rendered by a template: the
-  writer may run first. Nothing carries over when a template or helper calls `instance_variable_set`.
+- An ivar a template or an `app/helpers` module writes, in a partial rendered by a template: the writer may
+  run first. In a layout, the same for an ivar a helper or partial writes, or a page rendered from a
+  partial, and for the page's own writes other than top-level literals. Nothing carries over when a
+  template or helper calls `instance_variable_set`.
 - A layout of a controller with a render the analysis doesn't run (a `rescue_from` handler, say), other
   than a partial, data or text render or `layout: false`.
-- An ivar most actions never assign, such as a layout's `@hide_nav` flag: an unassigned ivar is unknown,
-  not nil.
+- An ivar a partial or page reads where its action never assigns it: only a layout reads an unassigned ivar
+  as nil, and only under the conditions above.
 - An ivar that the template itself writes, including compound writes.
 - Facts an unsupported statement can write, and every fact after a dynamic call, a recursive call or
   one of the other unbounded cases above. Later straightforward assignments can recover facts.
@@ -119,7 +136,8 @@ Component ivars are excluded from these controller counts. `report` also lists t
 untyped reads that Sorbet was asked about and couldn't type, by how many reads each leaves untyped (the
 same value on several lines of a file is one entry; `--top N` lists N, 20 by default). A sig on the method
 the value calls, or a `T.let`, types them. Values that read another ivar or use a block aren't asked about,
-so aren't listed.
+so aren't listed. Last, it lists the layout ivars read as nil on render paths that never assign them, by
+controller.
 
 Sorbet's ordinary limitations still apply. For example, `if @order.user` does not narrow a
 second `@order.user` call, and a generated association RBI can be broader than a database constraint.

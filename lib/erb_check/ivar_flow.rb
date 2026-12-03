@@ -48,34 +48,9 @@ module ErbCheck
       @valid = @graph.rendering_controllers.filter_map { |name| @controllers[name] }.select { |c| fresh?(c["ivar_flow"]) }
       files = @valid.flat_map { |c| c["ivar_flow"]["sources"].keys }.uniq
       @probe = IvarTypes.new(config, files)
-      @types = @probe.types
-      # Every key below is [controller, ...]; `@owned` lists each controller's, so analyzing it again drops them.
-      @owned = Hash.new { |h, k| h[k] = Set.new }
-      @records = Hash.new { |h, k| @owned[k.first] << k; h[k] = [] }
-      @written = Hash.new { |h, k| @owned[k.first] << k; h[k] = [] } # beside each record, what its state may have written
-      @untyped_writes = Hash.new { |h, k| @owned[k.first] << k; h[k] = Set.new }
-      # controller name => { [file, offset, env] its analysis looked up and didn't find => the assignment }
-      @requests = {}
-      @asked = Set.new
-      @valid.each { |controller| analyze(controller) }
-      # A controller's analysis reads only its own code and the types, so after a pass only the controllers that
-      # looked up a newly typed value can change. The others only learn which of their lookups Sorbet couldn't type.
-      PASSES.times do
-        pending = @requests.values.flat_map(&:keys).to_set - @asked
-        break if pending.empty?
-
-        @asked.merge(pending)
-        found = @probe.types_with(pending.to_a)
-        @types.merge!(found)
-        @valid.each do |controller|
-          answered = @requests[controller["name"]].slice(*pending)
-          if answered.keys.any? { |key| found.key?(key) }
-            analyze(controller)
-          else
-            answered.each_value { |ivar, write| @untyped_writes[[controller["name"], ivar]] << write }
-          end
-        end
-      end
+      # Sorbet checks each pass's types in the next pass's run. A pass may then use a type Sorbet later rejects, so
+      # when one is rejected the flow runs again, checking every type before using it.
+      infer(check_later: true) || infer(check_later: false)
     end
 
     # A graph edge without a modeled execution is unknown, even if another action sets the ivar. A template
@@ -101,6 +76,39 @@ module ErbCheck
     end
 
     private
+
+    # Returns whether every type the flow used was usable.
+    def infer(check_later:)
+      @types = @probe.types(check_later:)
+      # Every key below is [controller, ...]; `@owned` lists each controller's, so analyzing it again drops them.
+      @owned = Hash.new { |h, k| h[k] = Set.new }
+      @records = Hash.new { |h, k| @owned[k.first] << k; h[k] = [] }
+      @written = Hash.new { |h, k| @owned[k.first] << k; h[k] = [] } # beside each record, what its state may have written
+      @untyped_writes = Hash.new { |h, k| @owned[k.first] << k; h[k] = Set.new }
+      # controller name => { [file, offset, env] its analysis looked up and didn't find => the assignment }
+      @requests = {}
+      @asked = Set.new
+      @valid.each { |controller| analyze(controller) }
+      # A controller's analysis reads only its own code and the types, so after a pass only the controllers that
+      # looked up a newly typed value can change. The others only learn which of their lookups Sorbet couldn't type.
+      PASSES.times do
+        pending = @requests.values.flat_map(&:keys).to_set - @asked
+        break if pending.empty?
+
+        @asked.merge(pending)
+        found = @probe.types_with(pending.to_a, check_later:)
+        @types.merge!(found)
+        @valid.each do |controller|
+          answered = @requests[controller["name"]].slice(*pending)
+          if answered.keys.any? { |key| found.key?(key) }
+            analyze(controller)
+          else
+            answered.each_value { |ivar, write| @untyped_writes[[controller["name"], ivar]] << write }
+          end
+        end
+      end
+      @probe.deferred_usable?
+    end
 
     def viewed(values)
       @view_writes ? values.except(*@view_writes) : {}

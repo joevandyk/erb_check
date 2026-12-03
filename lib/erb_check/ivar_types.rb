@@ -26,23 +26,26 @@ module ErbCheck
     def reads(path, offset) = @sites[[path, offset]]&.last
 
     # { [path, assignment offset] => type expression } for the values that read no ivar and Sorbet types usably.
-    def types
-      probe(@sites.filter_map { |key, (node, reads)| [key, node, nil] if reads.empty? })
+    def types(check_later: false)
+      probe(@sites.filter_map { |key, (node, reads)| [key, node, nil] if reads.empty? }, check_later:)
     end
 
     # The same for values that read ivars, each read standing for the type `env` gives it on one path: `requests`
     # are [path, offset, env] with env [[ivar, type], ...], and so are the keys returned.
-    def types_with(requests)
+    def types_with(requests, check_later: false)
       probe(requests.map do |path, offset, env|
         value = @sites.fetch([path, offset]).first
         [[path, offset, env], value, substitute(value, env.to_h)]
-      end)
+      end, check_later:)
     end
+
+    # Whether Sorbet accepted every type returned with `check_later`.
+    def deferred_usable? = @type_probe.deferred_usable?
 
     private
 
-    def probe(entries)
-      @type_probe.types(entries.group_by { |key, _, _| key.first })
+    def probe(entries, check_later:)
+      @type_probe.types(entries.group_by { |key, _, _| key.first }, check_later:)
     end
 
     # The value's source with each ivar read replaced by a value of its type.

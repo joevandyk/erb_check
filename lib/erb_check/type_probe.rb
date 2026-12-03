@@ -15,13 +15,19 @@ module ErbCheck
       @config = config
       @dir = config.output_path(dir_name)
       @usable = {} # type expression => whether Sorbet accepted it, for every expression this probe has checked
+      @deferred = Set.new # types `types(check_later: true)` returned before Sorbet checked them
     end
 
     # `sites` is { app-relative path => [[key, value node, text], ...] }, the nodes parsed from the file as it is on
     # disk. `text`, when given, is asked about in the node's place; one node can be asked about in several texts.
-    # Returns { key => type expression } for the values Sorbet types with an expression usable anywhere.
-    def types(sites)
-      output, lines = run(sites.transform_values { |list| list.map { |key, node, text| [key, node, "T.reveal_type(", text] } })
+    # Returns { key => type expression } for the values Sorbet types with an expression usable anywhere. With
+    # `check_later`, it also returns the types it hasn't checked yet and checks them in the next run, which saves
+    # Sorbet a run of its own; `deferred_usable?` says whether every one held.
+    def types(sites, check_later: false)
+      check = @deferred.reject { |type| @usable.key?(type) }
+      output, lines = run(sites.transform_values { |list| list.map { |key, node, text| [key, node, "T.reveal_type(", text] } },
+                          check:)
+      record(check, output)
       found = {}
       output.each_line do |line|
         next unless (match = line.match(/\A(.+\.rb):(\d+): Revealed type: `([^`]+)`/))
@@ -30,8 +36,13 @@ module ErbCheck
         type = self.class.type_expression(match[3])
         found[key] = type if key && type
       end
-      usable = self.usable(found.values.uniq)
-      found.select { |_, type| usable.include?(type) }
+      if check_later
+        @deferred.merge(found.values)
+        found
+      else
+        usable = self.usable(found.values.uniq)
+        found.select { |_, type| usable.include?(type) }
+      end
     ensure
       FileUtils.rm_rf(@dir)
     end
@@ -59,18 +70,17 @@ module ErbCheck
       fresh = types.uniq.reject { |type| @usable.key?(type) }
       if fresh.any?
         FileUtils.mkdir_p(@dir)
-        file = File.join(@dir, "types.rb")
-        File.write(file, "# typed: true\n" + fresh.map { |type| "T.let(T.unsafe(nil), #{type})\n" }.join)
-        output, = Open3.capture2e(*@config.sorbet, file, "--no-error-count", chdir: @config.app_root)
-        rejected = output.each_line.filter_map do |line|
-          match = line.match(/\A(.+\.rb):(\d+): /)
-          match[2].to_i - 2 if match && File.expand_path(match[1], @config.app_root) == file
-        end
-        fresh.each_with_index { |type, index| @usable[type] = !rejected.include?(index) }
+        output, = Open3.capture2e(*@config.sorbet, check_file(fresh), "--no-error-count", chdir: @config.app_root)
+        record(fresh, output)
       end
       types.select { |type| @usable[type] }
     ensure
       FileUtils.rm_rf(@dir)
+    end
+
+    # Whether Sorbet accepted every type `types(check_later: true)` returned.
+    def deferred_usable?
+      usable(@deferred.to_a).size == @deferred.size
     end
 
     # Widen literal types, and reject Sorbet's display-only syntax (shapes, tuples, attached classes,
@@ -108,8 +118,24 @@ module ErbCheck
 
     private
 
+    def check_file(types)
+      File.join(@dir, "types.rb").tap do |file|
+        File.write(file, "# typed: true\n" + types.map { |type| "T.let(T.unsafe(nil), #{type})\n" }.join)
+      end
+    end
+
+    # Records which of `types`, written by `check_file`, Sorbet's output rejects.
+    def record(types, output)
+      file = File.join(@dir, "types.rb")
+      rejected = output.each_line.filter_map do |line|
+        match = line.match(/\A(.+\.rb):(\d+): /)
+        match[2].to_i - 2 if match && File.expand_path(match[1], @config.app_root) == file
+      end
+      types.each_with_index { |type, index| @usable[type] = !rejected.include?(index) }
+    end
+
     # Writes the copies and runs Sorbet over them; returns its output and { [copy, prefix line] => key }.
-    def run(sites, files = [])
+    def run(sites, files = [], check: [])
       FileUtils.rm_rf(@dir)
       FileUtils.mkdir_p(@dir)
       lines = {}
@@ -142,11 +168,12 @@ module ErbCheck
         out = out.sub(/(?<=\n)# typed: (?:ignore|false|true|strict|strong)/, "# original typed sigil")
         File.binwrite(generated, out)
       end
-      return ["", {}] if lines.empty?
+      return ["", {}] if lines.empty? && check.empty?
 
+      checks = check.any? ? [check_file(check)] : []
       ignores = originals.map { |path| "--ignore=/#{path}" }
       output, = Open3.capture2e(*@config.sorbet, *ignores, "--ignore=/#{@config.output}/", *lines.keys.map(&:first).uniq,
-                               *files, "--no-error-count", chdir: @config.app_root)
+                               *checks, *files, "--no-error-count", chdir: @config.app_root)
       [output, lines]
     end
 

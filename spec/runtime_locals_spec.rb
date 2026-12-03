@@ -92,9 +92,7 @@ RSpec.describe ErbCheck::RuntimeLocals do
     expect(render(order: 1).size).to eq(1)
   end
 
-  it "fails the example that renders a mismatch when erb_check/rspec is loaded", :installed_rails do
-    skip "Rails #{ActionView.version} reads `locals:` only on one line" unless ErbCheck::Contracts.multiline?
-
+  it "fails the example that renders a mismatch when erb_check/rspec is loaded" do
     Dir.mktmpdir("erb_check") do |dir|
       FileUtils.mkdir_p("#{dir}/orders")
       File.write("#{dir}/orders/_order.html.erb", PARTIAL)

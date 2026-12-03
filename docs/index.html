@@ -382,7 +382,7 @@ vim.lsp.enable("erb_check")</code></pre>
   #: bool
   compact: false
 ) -%&gt;</code></pre>
-        <p>Rails enforces the declaration at runtime. Each <code>#:</code> comment gives the local below it an RBS type, which erb_check translates the way Sorbet does (<code>bool</code> is <code>T::Boolean</code>, <code>Post?</code> is <code>T.nilable(Post)</code>), and every literal <code>render</code> of the partial is checked against both. Don't end a line inside the declaration with <code>)</code>: Rails stops reading there. Coming from <code>locals_sig</code>? <code>erb_check convert-locals --write</code> moves its types into <code>locals:</code>.</p>
+        <p>Rails enforces the declaration at runtime. Each <code>#:</code> comment gives the local below it an RBS type, which erb_check translates the way Sorbet does (<code>bool</code> is <code>T::Boolean</code>, <code>Post?</code> is <code>T.nilable(Post)</code>), and every literal <code>render</code> of the partial is checked against both. Don't end a line inside the declaration with <code>)</code>: Rails stops reading there. Upgrading from erb_check 0.4? <code>erb_check convert-locals --write</code> moves its type lines into <code>locals:</code>.</p>
       </div>
     </div>
   </div>
@@ -428,7 +428,7 @@ vim.lsp.enable("erb_check")</code></pre>
      compact: false
    ) -%&gt;
    ```
-   Don&#x27;t end a line inside the declaration with `)`; Rails stops reading there. `bundle exec erb_check suggest-types` suggests types from the callers. Rails enforces strict locals at runtime, so first find every caller and make each one pass exactly those locals. Replace renders erb_check can&#x27;t follow (`render @order`, `render order`, `render partial: name`) with literal ones (`render &quot;orders/order&quot;, order: order`). Keep collection renders working.
+   Don&#x27;t end a line inside the declaration with `)`; Rails stops reading there. `bundle exec erb_check suggest-types` suggests types from the callers, and `bundle exec erb_check convert-locals --write` moves any existing `locals_sig` lines into this form. Rails enforces strict locals at runtime, so first find every caller and make each one pass exactly those locals. Replace renders erb_check can&#x27;t follow (`render @order`, `render order`, `render partial: name`) with literal ones (`render &quot;orders/order&quot;, order: order`). Keep collection renders working.
 
 6. Fix each error in the template, the way you&#x27;d fix it in Ruby:
    - A value that can be nil really can be, so handle it: `if (placed_at = @order.placed_at)`, `&amp;.`, or a fallback.

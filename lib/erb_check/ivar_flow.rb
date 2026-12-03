@@ -19,34 +19,76 @@ module ErbCheck
       sign_in sign_out sign_out_all_scopes bypass_sign_in
     ].to_set.freeze
 
-    def initialize(config, snapshot, graph)
+    # Assignments the flow ran whose value Sorbet couldn't type: { [controller, ivar] => Set of [file, line, value] }.
+    attr_reader :untyped_writes
+
+    # `view_writes` are the ivars a template or view helper may write, which a partial or layout can't take from
+    # the template that renders it; nil when a view may write any.
+    def initialize(config, snapshot, graph, view_writes: Set.new)
       @config, @graph = config, graph
+      @view_writes = view_writes
       @controllers = snapshot.fetch("controllers").to_h { |c| [c["name"], c] }
       @trees = {}
       @digests = {}
       @records = Hash.new { |h, k| h[k] = [] }
+      @untyped_writes = Hash.new { |h, k| h[k] = Set.new }
       @valid = @graph.rendering_controllers.filter_map { |name| @controllers[name] }.select { |c| fresh?(c["ivar_flow"]) }
       files = @valid.flat_map { |c| c["ivar_flow"]["sources"].keys }.uniq
       @types = IvarTypes.new(config, files).types
       @valid.each { |controller| analyze(controller) }
     end
 
-    # A graph edge without a modeled execution is unknown, even if another action sets the ivar.
-    # Template-to-template edges and layouts currently stay untyped: a view/helper may mutate state.
-    def types_for(path, controller)
+    # A graph edge without a modeled execution is unknown, even if another action sets the ivar. A template
+    # rendered by a template has what its renderer has, and a layout what every render of its controller has in
+    # common, less the ivars a view or helper may write.
+    def types_for(path, controller, seen = [])
       usages = @graph.usages(path).select { |u| u.controller == controller && !u.guessed }
-      return {} if usages.empty?
+      return {} if usages.empty? || seen.include?(path)
 
       incoming = usages.flat_map do |usage|
         key = [controller, usage.caller]
-        return {} unless @records.key?(key)
-
-        @records[key]
+        if @records.key?(key)
+          @records[key]
+        elsif (renderer = usage.caller[/\A(.+\.h?erb):\d+\z/, 1])
+          [viewed(types_for(renderer, controller, seen + [path]))]
+        elsif usage.caller == "#{controller} layout"
+          [viewed(layout_values(controller))]
+        else
+          return {}
+        end
       end
       join_values(incoming)
     end
 
     private
+
+    def viewed(values)
+      @view_writes ? values.except(*@view_writes) : {}
+    end
+
+    # What every render of the controller has in common, when the flow ran every render in its code: a layout is
+    # rendered with any of them.
+    def layout_values(name)
+      (@layout_values ||= {})[name] ||= if complete?(name)
+        join_values(@records.select { |(controller, _), _| controller == name }.values.flatten(1))
+      else
+        {}
+      end
+    end
+
+    def complete?(name)
+      metadata = @controllers[name]["ivar_flow"]
+      metadata && metadata["sources"].keys.all? do |file|
+        found = true
+        walk(Prism.parse_file(@config.path(file)).value) do |n|
+          next unless n.is_a?(Prism::CallNode) && %i[render render_to_string].include?(n.name) &&
+                      (n.receiver.nil? || n.receiver.is_a?(Prism::SelfNode))
+
+          found &&= @records.key?([name, "#{@config.path(file)}:#{n.location.start_line}"])
+        end
+        found
+      end
+    end
 
     def fresh?(metadata)
       metadata && metadata["sources"].all? do |path, digest|
@@ -173,6 +215,7 @@ module ErbCheck
           next s if s.returned
 
           value = @types[[@file, node.location.start_offset]]
+          @untyped_writes[[@controller["name"], node.name.to_s]] << [@file, node.location.start_line, node.value.slice] unless value
           state(s.values.merge(node.name.to_s => value), s.rendered, s.returned)
         end
       when Prism::IfNode, Prism::UnlessNode

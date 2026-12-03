@@ -17,6 +17,7 @@ module ErbCheck
       Usage: erb_check <snapshot|compile|check|baseline|report|lsp> [--app PATH] [--all]
              erb_check suggest-sigs [--write] [PATH|DIR|GLOB ...] [--app PATH]
         --all       with check, print baselined template errors too
+        --top N     with report, list N untyped assignments (20)
         --write     with suggest-sigs, insert each locals_sig after its template's locals line
         --version   print erb_check's version
     TEXT
@@ -187,6 +188,12 @@ module ErbCheck
       reads = compiler.ivar_coverage.values.sum { |v| v["reads"] }
       typed = compiler.ivar_coverage.values.sum { |v| v["typed_reads"] }
       @out.puts "Controller ivar reads: #{typed}/#{reads} typed (#{reads.zero? ? 0 : (100.0 * typed / reads).round(1)}%), counted per program"
+      untyped = compiler.untyped_assignments
+      top = @argv.index("--top") ? @argv[@argv.index("--top") + 1].to_i : 20
+      @out.puts "Untyped assignments behind ivar reads, by the reads they leave untyped (#{[top, untyped.size].min} of #{untyped.size}):"
+      untyped.first(top).each do |(file, line, value), n|
+        @out.puts "  #{n.to_s.rjust(5)}  #{file}:#{line}  #{value.lines.first.strip[0, 80]}"
+      end
       @out.puts "No caller found, checked as their directory's controller: #{uncalled}"
       unresolved = compiler.graph.unresolved.map { |u| [u.caller.delete_prefix("#{@config.app_root}/"), u.reason] }.uniq
       unresolved = unresolved.sort_by { |caller, reason| [caller[/\A(.*):\d+\z/, 1].to_s, caller[/\d+\z/].to_i, reason] }

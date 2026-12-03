@@ -4,11 +4,13 @@ require "spec_helper"
 require "action_controller"
 require "sorbet-runtime"
 require "erb_check/rails_snapshot"
+require "erb_check/cli"
+require "stringio"
 
 RSpec.describe "controller ivars" do
   IVAR_STUBS = <<~RBI
     # typed: true
-    module ActionView; class Base; end; end
+    module ActionView; class Base; def render(*args, **kwargs); end; end; end
     module ActionController
       class Base
         def self.before_action(*args, **kwargs, &block); end
@@ -43,12 +45,13 @@ RSpec.describe "controller ivars" do
 
   # Use the real Rails callback chain, including ActionFilter and skip normalization. No action or
   # predicate is executed, and the same Ruby files are then checked by the real Sorbet binary.
-  def flow_app(controllers, views)
+  def flow_app(controllers, views, extra = {})
     stub_const("Order", Class.new)
     stub_const("Other", Class.new)
     files = { "stubs.rbi" => IVAR_STUBS }
     controllers.each { |name, body| files["app/controllers/#{name}.rb"] = "# typed: true\n#{body}" }
     views.each { |path, body| files["app/views/#{path}.html.erb"] = body }
+    files.merge!(extra)
     with_app(files) do |root|
       controllers.each_key { |name| load File.join(root, "app/controllers/#{name}.rb") }
       data = snapshot(controllers: controllers.keys.map do |name|
@@ -579,6 +582,115 @@ RSpec.describe "controller ivars" do
       diagnostics, _, compiler, output = check(root, data)
       expect(diagnostics.map(&:line)).to eq([2]), output
       expect(inferred(compiler, "ivar_orders/show")).to eq([{ "@order" => "::Order" }])
+    end
+  end
+
+  it "gives a partial the types every template rendering it has, less what a view or helper writes" do
+    controllers = { "IvarOrdersController" => <<~RUBY }
+      class IvarOrdersController < ActionController::Base
+        def show
+          @order = Order.new
+          @maybe = Order.find_by(id: 1)
+          @mixed = Order.new
+          @helped = Order.new
+          @only_show = Order.new
+        end
+        def edit
+          @order = Order.new
+          @maybe = Order.new
+          @mixed = Other.new
+          @helped = Order.new
+        end
+      end
+    RUBY
+    views = {
+      "ivar_orders/show" => "<%= render 'ivar_orders/summary' %>\n",
+      "ivar_orders/edit" => "<% @noted = Order.new %><%= render 'ivar_orders/summary' %>\n",
+      "ivar_orders/_summary" => "<%= @order.totl %>\n<%= @maybe.total %>\n<%= @mixed.total %>\n<%= @helped.totl %>\n" \
+                                "<%= @noted.totl %>\n<%= @only_show.totl %>\n<%= render 'ivar_orders/line' %>\n",
+      "ivar_orders/_line" => "<%= @order.totl %>\n",
+    }
+    helper = { "app/helpers/orders_helper.rb" => "module OrdersHelper\n  def remember = @helped ||= nil\nend\n" }
+    flow_app(controllers, views, helper) do |root, data|
+      diagnostics, _, compiler, output = check(root, data)
+      summary = diagnostics.select { |d| d.path.end_with?("_summary.html.erb") }
+      # @order is typed in both callers, @maybe nilable in one; a view writes @noted, a helper @helped, and only
+      # show sets @only_show.
+      expect(summary.map { |d| [d.line, d.code] }).to eq([[1, "7003"], [2, "7003"]]), output
+      expect(summary.last.message).to include("NilClass")
+      expect(inferred(compiler, "ivar_orders/_summary")).to eq(
+        [{ "@order" => "::Order", "@maybe" => "T.nilable(::Order)", "@mixed" => "T.any(::Order, ::Other)" }],
+      )
+      # A partial rendered by a partial takes what that partial has.
+      expect(diagnostics.select { |d| d.path.end_with?("_line.html.erb") }.map(&:line)).to eq([1]), output
+    end
+  end
+
+  it "gives a partial nothing from its renderer when a view helper writes ivars by name" do
+    controllers = { "IvarOrdersController" => "class IvarOrdersController < ActionController::Base\n  def show; @order = Order.new; end\nend\n" }
+    views = { "ivar_orders/show" => "<%= render 'ivar_orders/line' %>\n", "ivar_orders/_line" => "<%= @order.totl %>\n" }
+    helper = { "app/helpers/orders_helper.rb" => "module OrdersHelper\n  def set(name) = instance_variable_set(name, nil)\nend\n" }
+    flow_app(controllers, views, helper) do |root, data|
+      _, _, compiler, = check(root, data)
+      expect(inferred(compiler, "ivar_orders/show")).to eq([{}])
+      expect(inferred(compiler, "ivar_orders/_line")).to eq([{}])
+    end
+  end
+
+  it "gives a layout what every render of its controller has in common, only when the flow ran them all" do
+    controllers = {
+      "IvarOrdersController" => <<~RUBY,
+        class IvarOrdersController < ActionController::Base
+          def show; @order = Order.new; @title = Order.new; end
+          def edit; @order = Order.new; end
+        end
+      RUBY
+      "IvarPlainController" => <<~RUBY,
+        class IvarPlainController < ActionController::Base
+          def show; @order = Order.new; end
+          private
+          # Rails may run this (a rescue_from handler, say) where the flow can't see it.
+          def fallback; render "ivar_plain/show"; end
+        end
+      RUBY
+    }
+    views = {
+      "ivar_orders/show" => "<p>show</p>\n", "ivar_orders/edit" => "<p>edit</p>\n", "ivar_plain/show" => "<p>show</p>\n",
+      "layouts/ivar_orders" => "<%= @order.totl %>\n<%= @title.totl %>\n<%= render 'ivar_orders/nav' %>\n",
+      "layouts/ivar_plain" => "<%= @order.totl %>\n",
+      "ivar_orders/_nav" => "<%= @order.totl %>\n",
+    }
+    flow_app(controllers, views) do |root, data|
+      diagnostics, _, compiler, output = check(root, data)
+      expect(diagnostics.map { |d| [d.path.delete_prefix("app/views/"), d.line] }).to contain_exactly(
+        ["layouts/ivar_orders.html.erb", 1], ["ivar_orders/_nav.html.erb", 1],
+      ), output
+      expect(inferred(compiler, "layouts/ivar_orders")).to eq([{ "@order" => "::Order" }])
+      expect(inferred(compiler, "layouts/ivar_plain")).to eq([{}])
+    end
+  end
+
+  it "ranks the untyped assignments behind template reads in `report`" do
+    controllers = { "IvarOrdersController" => <<~RUBY }
+      class IvarOrdersController < ActionController::Base
+        def show
+          @order = mystery
+          @count = mystery
+          @typed = Order.new
+        end
+      end
+    RUBY
+    views = { "ivar_orders/show" => "<%= @order %> <%= @order %> <%= @count %> <%= @typed %>\n" }
+    flow_app(controllers, views) do |root, data|
+      _, _, compiler, = check(root, data)
+      file = "app/controllers/IvarOrdersController.rb"
+      expect(compiler.untyped_assignments).to eq([[[file, 4, "mystery"], 2], [[file, 5, "mystery"], 1]])
+      File.write(File.join(root, ".erbcheck.yml"), YAML.dump("roots" => %w[app/views], "route_helper_modules" => [],
+                                                             "sorbet" => [sorbet_binary, "--no-config", "--silence-dev-message", "--dir", "."]))
+      out = StringIO.new
+      ErbCheck::CLI.new(["report", "--top", "1", "--app", root], out:).run
+      expect(out.string).to include("Untyped assignments behind ivar reads, by the reads they leave untyped (1 of 2):\n" \
+                                    "      2  #{file}:4  mystery\n")
     end
   end
 end

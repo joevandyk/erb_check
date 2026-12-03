@@ -27,6 +27,19 @@ RSpec.describe ErbCheck::RailsSnapshot do
     end
   end
 
+  it "records the app's modules a controller includes, inherited ones too, and not Rails' own" do
+    with_app("app/controllers/concerns/widget_cards.rb" => "module WidgetCards; end\n") do |root|
+      load File.join(root, "app/controllers/concerns/widget_cards.rb")
+      parent = Class.new(ActionController::Base) { include WidgetCards }
+      child = Class.new(parent)
+
+      expect(described_class.new(root).send(:app_modules, child)).to eq(["WidgetCards"])
+      expect(described_class.new(root).send(:app_modules, Class.new(ActionController::Base))).to eq([])
+    ensure
+      Object.send(:remove_const, :WidgetCards) if Object.const_defined?(:WidgetCards, false)
+    end
+  end
+
   describe "herb_formats" do
     around do |example|
       original = ActionView::Template.registered_template_handler(:erb)

@@ -28,6 +28,7 @@ module FixtureApp
           "abstract" => c.fetch(:abstract, false), "controller_path" => c.fetch(:path),
           "prefixes" => c.fetch(:prefixes, [c.fetch(:path)]), "layout" => c[:layout], "actions" => c.fetch(:actions, []),
           "helper_modules" => c.fetch(:helper_modules, []),
+          "modules" => c.fetch(:modules, []),
           "helper_methods" => c.fetch(:helper_methods, []).map do |name, sig|
             { "name" => name, "owner" => c[:name], "owner_is_module" => false, "in_app" => true,
               "parameters" => [], "signature" => sig && { "params" => {}, "returns" => sig } }

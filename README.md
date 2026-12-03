@@ -24,8 +24,9 @@ app/controllers/orders_controller.rb:40: Renders app/views/orders/_card.html.erb
   the form sorbet_erb and sorbet_view read too, and Sorbet checks their types (any other form is ERB1003). A literal `render` that omits a required local, or passes one the template doesn't
   declare, is reported at the call. Each value it passes is checked against the partial's `locals_sig` where
   the value is written: in a template as a Sorbet error there, in a controller or helper as ERB1004 at its line.
-  A collection render's collection is checked as `T::Enumerable` of the local's type. A helper's render is
-  followed for every controller whose views include the helper.
+  A collection render's collection is checked as `T::Enumerable` of the local's type. A render in a concern
+  is followed for every controller that includes it, and a helper's for every controller whose views include
+  the helper.
 - **Partials without strict locals** get the locals their literal callers pass. A partial no literal call
   reaches gets the locals an object or collection render would give it (`post`, `post_counter` and
   `post_iteration` in `_post`), untyped.
@@ -93,9 +94,9 @@ bundle exec erb_check snapshot   # boots the app and records its controllers, he
 bundle exec erb_check suggest-sigs [--write] [paths]   # a locals_sig for each template from its callers (below)
 ```
 
-`check`, `baseline`, `compile` and `report` take the snapshot first when there is none or a file it read has
-changed since: a controller, helper, mailer, component or routes file, or any file a controller's
-callbacks and actions came from. They print a line saying so, since it boots the app, and fail with the
+`check`, `baseline`, `compile` and `report` take the snapshot first when there is none, another erb_check
+version took it, or a file it read has changed since: a controller, helper, mailer, component or routes file,
+or any file a controller's callbacks and actions came from. They print a line saying so, since it boots the app, and fail with the
 app's output if it doesn't boot. A current snapshot costs nothing.
 
 The generated code, snapshot and RBIs go to `sorbet/erb_check/`; add it to `.gitignore`. Commit

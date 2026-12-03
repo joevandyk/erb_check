@@ -49,9 +49,11 @@ module ErbCheck
       files = @valid.flat_map { |c| c["ivar_flow"]["sources"].keys }.uniq
       @probe = IvarTypes.new(config, files)
       @types = @probe.types
-      @records = Hash.new { |h, k| h[k] = [] }
-      @written = Hash.new { |h, k| h[k] = [] } # beside each record, what its state may have written
-      @untyped_writes = Hash.new { |h, k| h[k] = Set.new }
+      # Every key below is [controller, ...]; `@owned` lists each controller's, so analyzing it again drops them.
+      @owned = Hash.new { |h, k| h[k] = Set.new }
+      @records = Hash.new { |h, k| @owned[k.first] << k; h[k] = [] }
+      @written = Hash.new { |h, k| @owned[k.first] << k; h[k] = [] } # beside each record, what its state may have written
+      @untyped_writes = Hash.new { |h, k| @owned[k.first] << k; h[k] = Set.new }
       # controller name => { [file, offset, env] its analysis looked up and didn't find => the assignment }
       @requests = {}
       @asked = Set.new
@@ -194,7 +196,7 @@ module ErbCheck
       @effects = Hash.new { |h, k| h[k] = {}.compare_by_identity }
       @assignments = {}
       name = controller["name"]
-      [@records, @written, @untyped_writes].each { |found| found.delete_if { |(owner, _), _| owner == name } }
+      @owned.delete(name)&.each { |key| [@records, @written, @untyped_writes].each { |found| found.delete(key) } }
       @requests[name] = {}
       controller["actions"].each do |action|
         @stack = []

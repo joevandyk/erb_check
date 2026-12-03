@@ -164,6 +164,30 @@ directories or globs to suggest for only those, and add `--write` to write the t
 `locals:`. Calls erb_check can't follow (helpers, `render partial: name`) aren't consulted, so check the result
 with `erb_check check`.
 
+### In your specs
+
+Sorbet can't check a local whose caller passes an untyped value, such as a hash built in a controller. To check
+those as your specs render them, add one line to `spec/rails_helper.rb`, after the app loads (it needs
+`sorbet-runtime` in your bundle):
+
+```ruby
+require "erb_check/rspec"
+```
+
+Each render then checks the locals it passes against the template's `#:` types with sorbet-runtime, as a sig
+checks its arguments: the value's class, not an array's elements or a relation's rows. A local that doesn't
+match fails the example, including one rendered on another thread, such as a system spec's server:
+
+```
+app/views/orders/_date_filter.html.erb:3: starts_on is declared `String?`, but the render passed ActiveSupport::TimeWithZone
+```
+
+Tapioca's `Post::PrivateRelation` and `Post::PrivateAssociationRelation` check as `ActiveRecord::Relation`, and
+`Post::PrivateCollectionProxy` as `ActiveRecord::Associations::CollectionProxy`, since those classes exist only
+in RBIs. `instance_double(Post)` passes where a `Post` would; `object_double` and `class_double` check the object
+they stand for, and a plain `double` fails. A type naming another constant that doesn't exist at runtime is
+skipped, with a warning naming it. Each template's types are read once, and a check costs about a microsecond.
+
 ## In your editor
 
 `erb_check lsp` runs Sorbet's language server and stands in front of it, so point your editor's Ruby

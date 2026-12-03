@@ -160,6 +160,22 @@ ROWS = [
   ("RBS literal types accepted", G+"rbs_type.rb", "as untyped\" unless [true, false].include?(type.literal)", "as untyped\" if false", 1),
   ("Sorbet nilable union ungrouped", G+"rbs_type.rb", 'grouped?(inner) ? "(#{written})?" : "#{written}?"', '"#{written}?"', 1),
   ("Sorbet union in intersection ungrouped", G+"rbs_type.rb", 'grouped?(a, :any) ? "(#{rbs(a)})" : rbs(a)', "rbs(a)", 1),
+  ("runtime check skips every local", G+"runtime_locals.rb", "        next unless values.key?(local.name)\n", "        next\n", 1),
+  ("runtime relations not mapped", G+"runtime_locals.rb", "        sorbet = sorbet.gsub(SORBET_ONLY) { RUNTIME.fetch(Regexp.last_match(1)) }\n", "", 1),
+  ("collection proxy checked as relation", G+"runtime_locals.rb", "\"PrivateCollectionProxy\" => \"::ActiveRecord::Associations::CollectionProxy\"", "\"PrivateCollectionProxy\" => \"::ActiveRecord::Relation\"", 1),
+  ("instance doubles rejected", G+"runtime_locals.rb", "        return !doubled.is_a?(Module) || doubles?(type, doubled)\n", "        return false\n", 1),
+  ("any instance double passes", G+"runtime_locals.rb", "        return !doubled.is_a?(Module) || doubles?(type, doubled)\n", "        return true\n", 1),
+  ("unloaded double rejected", G+"runtime_locals.rb", "!doubled.is_a?(Module) || doubles?(type, doubled)", "doubled.is_a?(Module) && doubles?(type, doubled)", 1),
+  ("object doubles rejected", G+"runtime_locals.rb", "        return !doubled.defined? || type.valid?(doubled.target)\n", "        return false\n", 1),
+  ("any object double passes", G+"runtime_locals.rb", "        return !doubled.defined? || type.valid?(doubled.target)\n", "        return true\n", 1),
+  ("double unions ignored", G+"runtime_locals.rb", "      when T::Types::Union then type.types.any? { |t| doubles?(t, klass) }\n", "", 1),
+  ("double subclass rejected", G+"runtime_locals.rb", "(klass <= type.raw_type) == true", "klass == type.raw_type", 1),
+  ("type line off by one", G+"runtime_locals.rb", "        line = source.byteslice(0, typed.rbs.offset).count(\"\\n\") + 1\n", "        line = source.byteslice(0, typed.rbs.offset).count(\"\\n\")\n", 1),
+  ("unknown runtime type raises", G+"runtime_locals.rb", "        rescue StandardError, ScriptError => e\n", "        rescue ScriptError => e\n", 1),
+  ("types reread per render", G+"runtime_locals.rb", "      @lock.synchronize { @locals[template] } || begin\n", "      nil || begin\n", 1),
+  ("mismatches kept after take", G+"runtime_locals.rb", "        @mismatches = []\n        list\n", "        list.dup\n", 1),
+  ("render not hooked", G+"runtime_locals.rb", "        RuntimeLocals.check(self, locals) if locals.is_a?(Hash)\n", "", 1),
+  ("rspec mismatch passes", G+"rspec.rb", "    raise ErbCheck::RuntimeLocals::Mismatch, mismatches.join(\"\\n\") if mismatches.any?\n", "", 1),
 ]
 only = sys.argv[1:]
 missed = []

@@ -123,7 +123,7 @@ module ErbCheck
         @current[path] = programs.map { |p| p.unit.generated }
         programs.each { |p| @programs[p.unit.generated] = p }
       end
-      # A value checked against another template's locals_sig points at that template.
+      # A value checked against another template's types points at that template.
       @compiler.local_type_programs.each { |p| @programs[p.unit.generated] = p }
       @compiler.findings.clear
       @log.puts "erb_check lsp: #{@programs.size} programs from #{@templates.size} templates"

@@ -160,7 +160,7 @@ module ErbCheck
 
     # Generated class names mean nothing to the reader.
     def self.normalize(message)
-      message.gsub(/method `(?:::)?ErbCheck::Generated::L\h+\.check_\w+`/, "the rendered template's `locals_sig`")
+      message.gsub(/method `(?:::)?ErbCheck::Generated::L\h+\.check_\w+`/, "the rendered template's locals")
              .gsub(/ErbCheck::Generated::T\h+/, "the template").gsub(/ErbCheck::Contexts::C\h+/, "the view context")
     end
 

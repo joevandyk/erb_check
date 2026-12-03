@@ -19,9 +19,10 @@ Gem::Specification.new do |spec|
   spec.bindir = "exe"
   spec.executables = ["erb_check"]
 
-  spec.add_dependency "actionpack", ">= 7.1", "< 9"
-  spec.add_dependency "actionview", ">= 7.1", "< 9"
+  spec.add_dependency "actionpack", ">= 8.1", "< 9"
+  spec.add_dependency "actionview", ">= 8.1", "< 9"
   spec.add_dependency "erubi", ">= 1.11"
   spec.add_dependency "herb", ">= 0.11", "< 0.12"
   spec.add_dependency "prism", ">= 1.0"
+  spec.add_dependency "rbs", ">= 3.4", "< 5"
 end

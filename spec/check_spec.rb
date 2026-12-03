@@ -82,8 +82,12 @@ RSpec.describe "erb_check check" do
         <%= admin? %>
       ERB
       "app/views/widgets/_card.html.erb" => <<~ERB,
-        <%# locals: (widget:, compact: false) -%>
-        <%# locals_sig: sig { params(widget: Widget, compact: T::Boolean).void } %>
+        <%# locals: (
+          #: Widget
+          widget:,
+          #: bool
+          compact: false
+        ) -%>
         <p class="<%= compact ? 'small' : 'big' %>"><%= widget.count.succ %></p>
         <%= widget.misspelled %>
       ERB
@@ -112,7 +116,7 @@ RSpec.describe "erb_check check" do
       expect(lines).to include(
         "#{at(app, 'app/views/widgets/show.html.erb', 2, 'upcase')} Method `upcase` does not exist on `NilClass` component of `T.nilable(String)`",
         "#{at(app, 'app/views/widgets/show.html.erb', 3, 'widget_title')} Not enough arguments provided for method `WidgetsHelper#widget_title`. Expected: `1`, got: `0`",
-        "#{at(app, 'app/views/widgets/_card.html.erb', 4, 'misspelled')} Method `misspelled` does not exist on `Widget`",
+        "#{at(app, 'app/views/widgets/_card.html.erb', 8, 'misspelled')} Method `misspelled` does not exist on `Widget`",
         "#{at(app, 'app/views/widgets/_legacy.html.erb', 2, 'missing_local')} Method `missing_local` does not exist on `the template`",
         "#{at(app, 'app/components/card_component.html.erb', 3, 'footer?')} Method `footer?` does not exist on `CardComponent`",
         "#{at(app, 'app/views/shared/_badge.html.erb', 3, 'admin?')} Method `admin?` does not exist on `the template`",
@@ -127,12 +131,12 @@ RSpec.describe "erb_check check" do
       expect(findings).to eq(["app/views/widgets/show.html.erb:7: Renders app/views/widgets/_card.html.erb without required locals widget [ERB1001]"])
       # The correct twin of each mistake passes: nil-safe call, helper with its argument, typed locals, a
       # component's constant and slot, and the legacy partial's locals from its caller.
-      expect(lines.join("\n")).not_to match(%r{show\.html\.erb:[14]:|_card\.html\.erb:3:|_badge\.html\.erb:2:|card_component\.html\.erb:2:|_legacy\.html\.erb:1:})
+      expect(lines.join("\n")).not_to match(%r{show\.html\.erb:[14]:|_card\.html\.erb:7:|_badge\.html\.erb:2:|card_component\.html\.erb:2:|_legacy\.html\.erb:1:})
       expect(diagnostics.size).to eq(6), output
     end
   end
 
-  it "checks the values a template passes against the partial's locals_sig, where it passes them" do
+  it "checks the values a template passes against the partial's types, where it passes them" do
     app = files.merge("app/views/gadgets/show.html.erb" => <<~ERB)
       <%= render "widgets/card", widget: featured_widget.count, compact: "yes" %>
       <%= render "widgets/card", widget: featured_widget, compact: true %>
@@ -213,8 +217,10 @@ RSpec.describe "erb_check check" do
 
   it "checks a .herb template, compiled with Herb, in an app whose ERB compiles with Erubi" do
     app = files.merge("app/views/widgets/_teaser.html.herb" => <<~ERB)
-      <%# locals: (widget:) -%>
-      <%# locals_sig: sig { params(widget: ::Widget).void } %>
+      <%# locals: (
+        #: ::Widget
+        widget:
+      ) -%>
       <p><%= widget.nmae %></p>
       <p><%= widget.count %></p>
     ERB
@@ -222,7 +228,7 @@ RSpec.describe "erb_check check" do
       diagnostics, = check(root, app_snapshot.merge("herb_formats" => []))
       lines = diagnostics.map { |d| "#{d.path}:#{d.line}:#{d.column&.+(1)} #{d.message}" }
       expect(lines).to include(
-        "#{at(app, 'app/views/widgets/_teaser.html.herb', 3, 'nmae')} Method `nmae` does not exist on `Widget`",
+        "#{at(app, 'app/views/widgets/_teaser.html.herb', 5, 'nmae')} Method `nmae` does not exist on `Widget`",
       )
       expect(lines.grep(/_teaser/).size).to eq(1)
       # Herb strips the tag's spaces from the code it emits; Erubi keeps them.
@@ -240,30 +246,39 @@ RSpec.describe "erb_check check" do
     end
   end
 
-  it "checks a locals_sig that types only some locals, in the locals' order" do
+  it "checks a template that types only some locals, in the locals' order" do
     app = files.merge("app/views/widgets/_tag.html.erb" => <<~ERB, "app/views/widgets/show.html.erb" => "<%= render 'widgets/tag', widget: 1 %>\n")
-      <%# locals: (widget:, compact: false, size: nil) -%>
-      <%# locals_sig: sig { params(compact: T::Boolean).void } %>
+      <%# locals: (
+        widget:,
+        #: bool
+        compact: false,
+        size: nil
+      ) -%>
       <%= widget.anything %><%= compact.nope %>
     ERB
     with_app(app) do |root|
       diagnostics, = check(root, app_snapshot)
       # widget stays untyped; compact gets its type.
       tag = diagnostics.select { |d| d.path.include?("_tag") }
-      expect(tag.map { |d| "#{d.line}:#{d.column + 1}" }.uniq).to eq(["3:35"]), tag.join("\n")
+      expect(tag.map { |d| "#{d.line}:#{d.column + 1}" }.uniq).to eq(["7:35"]), tag.join("\n")
       expect(tag.map(&:message)).to all(match(/Method `nope` does not exist on `(True|False)Class` component of `T::Boolean`/))
     end
   end
 
-  it "reports a locals_sig written other than as `sig { params(...).void }` at its line" do
-    app = files.merge("app/views/widgets/_old.html.erb" => <<~ERB)
+  it "reports a locals_sig line of any form at its line, and takes no types from it" do
+    app = files.merge("app/views/widgets/_old.html.erb" => <<~ERB, "app/views/widgets/_older.html.erb" => <<~ERB)
+      <%# locals: (widget:) -%>
+      <%# locals_sig: sig { params(widget: ::Widget).void } %>
+      <%= widget.nmae %>
+    ERB
       <%# locals: (widget:) -%>
       <%# locals_sig: widget: ::Widget %>
-      <%= widget.nmae %>
     ERB
     with_app(app) do |root|
       diagnostics, findings, = check(root, app_snapshot)
-      expect(findings).to include("app/views/widgets/_old.html.erb:2: Write locals_sig as `sig { params(name: Type, ...).void }` [ERB1003]")
+      message = "erb_check no longer reads locals_sig; run `erb_check convert-locals --write` to move its types into `locals:` [ERB1003]"
+      expect(findings).to include("app/views/widgets/_old.html.erb:2: #{message}", "app/views/widgets/_older.html.erb:2: #{message}")
+      # widget is untyped, so its misspelled method isn't checked.
       expect(diagnostics.map(&:path)).not_to include("app/views/widgets/_old.html.erb")
     end
   end

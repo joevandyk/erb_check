@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "open3"
+require "tmpdir"
 require_relative "../erb_check"
 
 module ErbCheck
@@ -11,14 +12,17 @@ module ErbCheck
   # erb_check baseline   compile, run Sorbet, write every template error to the baseline
   # erb_check report     what was checked: contexts, locals, callers erb_check couldn't follow
   # erb_check lsp        language server for editors: Sorbet's, with templates mapped in and out
-  # erb_check suggest-sigs [--write] [paths]   each template's locals_sig, from the types its callers pass
+  # erb_check suggest-types [--write] [paths]  types for each template's locals, from the types its callers pass
+  # erb_check convert-locals [--write] [paths] moves each locals_sig's types into `#:` comments in `locals:`
   class CLI
     USAGE = <<~TEXT
       Usage: erb_check <snapshot|compile|check|baseline|report|lsp> [--app PATH] [--all]
-             erb_check suggest-sigs [--write] [PATH|DIR|GLOB ...] [--app PATH]
+             erb_check suggest-types [--write] [PATH|DIR|GLOB ...] [--app PATH]
+             erb_check convert-locals [--write] [PATH|DIR|GLOB ...] [--app PATH]
         --all       with check, print baselined template errors too
         --top N     with report, list N untyped assignments (20)
-        --write     with suggest-sigs, insert each locals_sig after its template's locals line
+        --write     with suggest-types, write the types into each template's locals declaration;
+                    with convert-locals, rewrite the templates (otherwise it prints the diff)
         --version   print erb_check's version
     TEXT
 
@@ -55,7 +59,8 @@ module ErbCheck
       when "check" then check
       when "baseline" then write_baseline
       when "report" then report
-      when "suggest-sigs" then suggest_sigs
+      when "suggest-types" then suggest_types
+      when "convert-locals" then convert_locals
       when "lsp" then LSP.new(@config).run
       else
         @out.puts USAGE
@@ -209,30 +214,56 @@ module ErbCheck
 
     # Compiles in a directory of its own, with each value passed to a target wrapped in T.reveal_type, so the
     # programs `check` and the editor read are left alone.
-    def suggest_sigs
+    def suggest_types
       write = @argv.delete("--write")
-      targets = SuggestSigs.targets(@config, @argv.drop(1))
+      targets = SuggestTypes.targets(@config, @argv.drop(1))
       return 1 unless current_snapshot
 
       suggest = @config.with("output" => File.join(@config.output, "suggest"))
       FileUtils.mkdir_p(suggest.output_path)
       FileUtils.cp(@config.output_path("snapshot.json"), suggest.output_path)
       all = diagnostics(suggest, reveal: targets) or return 1
-      suggestions = SuggestSigs.new(@config, @compiler, all.select { |d| d.code == "7014" }).suggestions(targets)
+      suggestions = SuggestTypes.new(@config, @compiler, all.select { |d| d.code == "7014" }).suggestions(targets)
       suggestions.each do |s|
-        @out.puts "#{s.path}:#{s.line}: #{s.text || 'no locals_sig'}"
+        @out.puts "#{s.path}:#{s.line}: #{s.types.empty? ? 'no types' : s.types.map { |name, type| "#{name}: #{type}" }.join(', ')}"
         s.notes.each { |note| @out.puts "  #{note}" }
       end
-      typed = suggestions.count(&:text)
-      @out.puts "#{count(typed, 'template gets', 'templates get')} a locals_sig; " \
-                "#{targets.size - typed} with strict locals and no locals_sig get none"
+      typed = suggestions.count { |s| s.types.any? }
+      @out.puts "#{count(typed, 'template gets', 'templates get')} types; " \
+                "#{targets.size - typed} with strict locals and no types get none"
       if write
-        SuggestSigs.write(@config, suggestions)
-        @out.puts "Wrote #{count(typed, 'locals_sig line')}."
+        unwritten = SuggestTypes.write(@config, suggestions)
+        unwritten.each { |path, reason| @out.puts "Not written to #{path}: #{reason}" }
+        @out.puts "Wrote types into #{count(typed - unwritten.size, 'template')}."
       end
       0
     ensure
       FileUtils.rm_rf(suggest.output_path) if suggest
+    end
+
+    # Prints the diff that moves each locals_sig into its template's `locals:` declaration, or with --write makes it.
+    def convert_locals
+      write = @argv.delete("--write")
+      inventory = Inventory.new(@config.app_root, @config.roots)
+      sources = inventory.matching(@argv.drop(1)).to_h { |t| [t.path, File.binread(@config.path(t.path))] }
+      results = TypedBlock.convert(sources)
+      converted = results.select { |_, r| r.source }
+      converted.each do |path, result|
+        write ? File.binwrite(@config.path(path), result.source) : @out.print(diff(path, sources[path], result.source))
+      end
+      refused = results.reject { |_, r| r.source }
+      refused.each { |path, result| @out.puts "Can't convert #{path}: #{result.reason}" }
+      @out.puts "#{count(converted.size, 'template')} #{write ? 'converted' : 'to convert'}; #{refused.size} can't be"
+      0
+    end
+
+    def diff(path, before, after)
+      Dir.mktmpdir("erb_check") do |dir|
+        File.binwrite(File.join(dir, "before"), before)
+        File.binwrite(File.join(dir, "after"), after)
+        out, = Open3.capture2("diff", "-u", "--label", "a/#{path}", "--label", "b/#{path}", "before", "after", chdir: dir)
+        out
+      end
     end
 
     def count(number, one, many = "#{one}s")

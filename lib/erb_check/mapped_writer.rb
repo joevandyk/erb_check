@@ -24,6 +24,12 @@ module ErbCheck
       span.offset ? copy(span.offset, span.text.bytesize) : synthetic(span.text)
     end
 
+    # Writes a local's Sorbet type, copying the parts the template's RBS spells the same way.
+    def type(type)
+      type.pieces.each { |piece| piece.is_a?(Array) ? copy(*piece) : synthetic(piece) }
+      self
+    end
+
     # Copies the template's bytes at `offset`.
     def copy(offset, length)
       @segments << SourceMap::Segment.new(generated: @source.bytesize, template: offset, length:)

@@ -7,7 +7,7 @@
 - Controller ivars: a `rescue` clause starts from what held before its body, less the body's writes; `T.let`'s
   declared type wins whatever the value; a layout takes the literals each page it's rendered with assigns, and
   reads an ivar as nil on render paths that never assign it when the flow reached them all (`report` lists where).
-- Values a controller or helper passes in a literal `render` are checked against the partial's `locals_sig`
+- Values a controller or helper passes in a literal `render` are checked against the partial's types
   and reported as ERB1004 at their line, with Sorbet's message. A helper's render is followed for every
   controller whose views include the helper, so its partial is also checked in those controllers' contexts. A
   collection render's collection is checked as `T::Enumerable` of the local's type, an object render's object as
@@ -21,6 +21,14 @@
   (`--top N`, 20 by default), so you know which sigs to add first.
 - A string or symbol literal whose value holds parentheses now widens to `String` or `Symbol` instead of
   leaving the ivar untyped.
+- Breaking: erb_check supports Rails 8.1 and later only (`actionpack`/`actionview` `>= 8.1, < 9`).
+- Breaking: locals are typed in RBS, in a `#:` comment directly above each local inside Rails' own `locals:`
+  declaration, and erb_check no longer reads `locals_sig`. A `locals_sig` line is reported (ERB1003); run
+  `erb_check convert-locals --write` to move its types into `locals:`. Types translate to Sorbet as Sorbet's RBS
+  comments do, and an error in one points at it. New errors: ERB1005 for a declaration Rails reads only up to a
+  `)` ending a line and can't compile, ERB1006 for a `#:` comment that types no local, and ERB1007 for a type that
+  isn't RBS or that Sorbet doesn't support. `suggest-sigs` is now `suggest-types`, prints and writes RBS.
+  `.erbcheck.yml` contracts take `locals` only, and refuse `locals_sig`. erb_check now depends on the rbs gem.
 
 ## 0.4.1 (2026-12-02)
 

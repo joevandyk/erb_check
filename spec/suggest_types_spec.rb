@@ -4,8 +4,8 @@ require "spec_helper"
 require "stringio"
 require "erb_check/cli"
 
-# End to end with real Sorbet: each partial's locals_sig is suggested from the types its callers pass.
-RSpec.describe "erb_check suggest-sigs" do
+# End to end with real Sorbet: types for each partial's locals are suggested from the types its callers pass.
+RSpec.describe "erb_check suggest-types" do
   SUGGEST_STUBS = <<~RBI
     # typed: true
     module ActionView; class Base; def render(*args, **kwargs, &blk); end; end; end
@@ -54,6 +54,7 @@ RSpec.describe "erb_check suggest-sigs" do
       "app/views/widgets/_loose.html.erb" => "<%# locals: (thing:) -%>\n<%= thing %>\n",
       "app/views/widgets/_typed.html.erb" => "<%# locals: (widget:) -%>\n<%# locals_sig: sig { params(widget: ::Widget).void } %>\n",
       "app/views/widgets/_secret.html.erb" => "<%# locals: (hidden:) -%>\n<%= hidden %>\n",
+      "app/views/widgets/_blocked.html.erb" => "<%# locals: (\n  #: ::Widget\n  widget:\n) -%>\n",
     }
   end
 
@@ -78,39 +79,49 @@ RSpec.describe "erb_check suggest-sigs" do
     end
   end
 
-  it "suggests each partial's locals_sig from the types every caller passes, saying which locals it left out" do
+  it "suggests types for each partial's locals from the types every caller passes, saying which locals it left out" do
     with_suggest_app do |root|
-      status, output = run_in(root, "suggest-sigs")
+      status, output = run_in(root, "suggest-types")
       expect(status).to eq(0), output
       suggestions = output.lines.grep(/\.erb:|left out/).map(&:chomp)
       expect(suggestions).to eq([
         # A Ruby caller passes nil for note, and size defaults to nil.
-        "app/views/widgets/_card.html.erb:1: <%# locals_sig: sig { params(widget: ::Widget, note: T.nilable(::String), " \
-        "size: T.nilable(::Integer)).void } -%>",
-        "app/views/widgets/_loose.html.erb:1: no locals_sig",
+        "app/views/widgets/_card.html.erb:1: widget: ::Widget, note: ::String?, size: ::Integer?",
+        "app/views/widgets/_loose.html.erb:1: no types",
         "  thing left out: no type at app/controllers/widgets_controller.rb:8, app/views/widgets/show.html.erb:3",
-        "app/views/widgets/_pair.html.erb:1:   <%# locals_sig: sig { params(left: ::Widget).void } %>",
+        "app/views/widgets/_pair.html.erb:1: left: ::Widget",
         "  right left out: callers disagree: ::String at app/views/gadgets/show.html.erb:1, " \
         "::Integer at app/views/widgets/show.html.erb:2",
-        "app/views/widgets/_secret.html.erb:1: no locals_sig",
+        "app/views/widgets/_secret.html.erb:1: no types",
         "  hidden left out: its callers' type ::Secret::Hidden can't be named outside them",
       ]), output
-      # _typed has a locals_sig already.
-      expect(output).to include("2 templates get a locals_sig; 2 with strict locals and no locals_sig get none")
+      # _typed has a locals_sig for convert-locals, and _blocked has types.
+      expect(output).to include("2 templates get types; 2 with strict locals and no types get none")
       expect(Dir.glob("sorbet/erb_check/suggest*", base: root)).to be_empty
-      expect(File.read(File.join(root, "app/views/widgets/_card.html.erb"))).not_to include("locals_sig")
+      expect(File.read(File.join(root, "app/views/widgets/_card.html.erb"))).to eq(suggest_files["app/views/widgets/_card.html.erb"])
     end
   end
 
-  it "with --write, inserts each suggestion after the partial's locals line, and Sorbet then checks the callers" do
-    with_suggest_app do |root|
-      status, output = run_in(root, "suggest-sigs", "--write")
+  it "with --write, writes the types into each partial's `locals:` in RBS, and Sorbet then checks the callers" do
+    # A locals_sig is an error `check` reports.
+    with_suggest_app(suggest_files.except("app/views/widgets/_typed.html.erb")) do |root|
+      status, output = run_in(root, "suggest-types", "--write")
       expect(status).to eq(0), output
-      expect(output).to include("Wrote 2 locals_sig lines")
+      expect(output).to include("Wrote types into 2 templates.")
       expect(File.read(File.join(root, "app/views/widgets/_pair.html.erb"))).to eq(
-        "  <%# locals: (left:, right:) %>\n  <%# locals_sig: sig { params(left: ::Widget).void } %>\n<p><%= left.count %></p>\n",
+        "  <%# locals: (\n    #: ::Widget\n    left:,\n    right:\n  ) %>\n<p><%= left.count %></p>\n",
       )
-      expect(File.read(File.join(root, "app/views/widgets/_card.html.erb")).lines[1]).to start_with("<%# locals_sig: sig { params(widget: ::Widget")
+      expect(File.read(File.join(root, "app/views/widgets/_card.html.erb"))).to eq(<<~ERB)
+        <%# locals: (
+          #: ::Widget
+          widget:,
+          #: ::String?
+          note: "x",
+          #: ::Integer?
+          size: nil
+        ) -%>
+        <p><%= widget.count %></p>
+      ERB
 
       status, output = run_in(root, "check")
       expect(output).to include("0 template errors"), output
@@ -122,14 +133,16 @@ RSpec.describe "erb_check suggest-sigs" do
     end
   end
 
+
   it "limits suggestions to the paths, directories or globs given" do
     with_suggest_app do |root|
-      _, output = run_in(root, "suggest-sigs", "app/views/widgets/_pair.html.erb")
-      expect(output.lines.grep(/locals_sig:/).map { |l| l[/\A\S+?:/] }).to eq(["app/views/widgets/_pair.html.erb:"])
-      _, output = run_in(root, "suggest-sigs", "app/views/widgets/_c*")
-      expect(output.lines.grep(/locals_sig:/).map { |l| l[/\A\S+?:/] }).to eq(["app/views/widgets/_card.html.erb:"])
-      _, output = run_in(root, "suggest-sigs", "app/views/gadgets")
-      expect(output.lines.grep(/locals_sig:/)).to be_empty
+      typed = ->(output) { output.lines.grep(/\.erb:\d+: (?!no types)/).map { |l| l[/\A\S+?:/] } }
+      _, output = run_in(root, "suggest-types", "app/views/widgets/_pair.html.erb")
+      expect(typed.(output)).to eq(["app/views/widgets/_pair.html.erb:"])
+      _, output = run_in(root, "suggest-types", "app/views/widgets/_c*")
+      expect(typed.(output)).to eq(["app/views/widgets/_card.html.erb:"])
+      _, output = run_in(root, "suggest-types", "app/views/gadgets")
+      expect(typed.(output)).to be_empty
     end
   end
 end

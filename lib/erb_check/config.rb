@@ -20,7 +20,7 @@ module ErbCheck
   #   sorbet: [bundle, exec, srb, tc]        how to run Sorbet
   #   baseline: .erbcheck-baseline.json
   #   contracts:                             locals for templates that don't declare them yet, by glob
-  #     "app/views/tasks/_detail.html.erb": { locals: "task:, compact: nil", locals_sig: "sig { params(task: ::Task).void }" }
+  #     "app/views/tasks/_detail.html.erb": { locals: "task:, compact: nil" }
   class Config
     DEFAULTS = {
       "roots" => %w[app/views app/components],
@@ -53,9 +53,10 @@ module ErbCheck
       @values["sorbet"] = Shellwords.split(@values["sorbet"]) if @values["sorbet"].is_a?(String)
       @values["output"] = @values["output"].chomp("/")
       (@values["contracts"] || {}).each do |glob, contract|
-        next if !contract["locals_sig"] || contract["locals_sig"].match?(Contracts::SIG)
+        next unless contract.key?("locals_sig")
 
-        raise ArgumentError, ".erbcheck.yml: write the locals_sig for #{glob} as `sig { params(...).void }`"
+        raise ArgumentError, ".erbcheck.yml: contracts no longer take locals_sig (#{glob}); type locals in the " \
+                             "template's `locals:` with `#:` comments"
       end
     end
 
@@ -123,7 +124,7 @@ module ErbCheck
       end
     end
 
-    # The `locals` and `locals_sig` the config declares for a template, if any.
+    # The `locals` the config declares for a template, if any.
     def contract(template_path)
       contracts.find { |glob, _| File.fnmatch?(glob, template_path, File::FNM_PATHNAME | File::FNM_EXTGLOB) }&.last
     end

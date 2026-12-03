@@ -12,16 +12,16 @@ module ErbCheck
   # erb_check baseline   compile, run Sorbet, write every template error to the baseline
   # erb_check report     what was checked: contexts, locals, callers erb_check couldn't follow
   # erb_check lsp        language server for editors: Sorbet's, with templates mapped in and out
-  # erb_check suggest-sigs [--write] [paths]   types for each template's locals, from the types its callers pass
+  # erb_check suggest-types [--write] [paths]  types for each template's locals, from the types its callers pass
   # erb_check convert-locals [--write] [paths] moves each locals_sig's types into `#:` comments in `locals:`
   class CLI
     USAGE = <<~TEXT
       Usage: erb_check <snapshot|compile|check|baseline|report|lsp> [--app PATH] [--all]
-             erb_check suggest-sigs [--write] [PATH|DIR|GLOB ...] [--app PATH]
+             erb_check suggest-types [--write] [PATH|DIR|GLOB ...] [--app PATH]
              erb_check convert-locals [--write] [PATH|DIR|GLOB ...] [--app PATH]
         --all       with check, print baselined template errors too
         --top N     with report, list N untyped assignments (20)
-        --write     with suggest-sigs, write the types into each template's locals declaration;
+        --write     with suggest-types, write the types into each template's locals declaration;
                     with convert-locals, rewrite the templates (otherwise it prints the diff)
         --version   print erb_check's version
     TEXT
@@ -59,7 +59,7 @@ module ErbCheck
       when "check" then check
       when "baseline" then write_baseline
       when "report" then report
-      when "suggest-sigs" then suggest_sigs
+      when "suggest-types" then suggest_types
       when "convert-locals" then convert_locals
       when "lsp" then LSP.new(@config).run
       else
@@ -214,16 +214,16 @@ module ErbCheck
 
     # Compiles in a directory of its own, with each value passed to a target wrapped in T.reveal_type, so the
     # programs `check` and the editor read are left alone.
-    def suggest_sigs
+    def suggest_types
       write = @argv.delete("--write")
-      targets = SuggestSigs.targets(@config, @argv.drop(1))
+      targets = SuggestTypes.targets(@config, @argv.drop(1))
       return 1 unless current_snapshot
 
       suggest = @config.with("output" => File.join(@config.output, "suggest"))
       FileUtils.mkdir_p(suggest.output_path)
       FileUtils.cp(@config.output_path("snapshot.json"), suggest.output_path)
       all = diagnostics(suggest, reveal: targets) or return 1
-      suggestions = SuggestSigs.new(@config, @compiler, all.select { |d| d.code == "7014" }).suggestions(targets)
+      suggestions = SuggestTypes.new(@config, @compiler, all.select { |d| d.code == "7014" }).suggestions(targets)
       suggestions.each do |s|
         @out.puts "#{s.path}:#{s.line}: #{s.types.empty? ? 'no types' : s.types.map { |name, type| "#{name}: #{type}" }.join(', ')}"
         s.notes.each { |note| @out.puts "  #{note}" }
@@ -232,7 +232,7 @@ module ErbCheck
       @out.puts "#{count(typed, 'template gets', 'templates get')} types; " \
                 "#{targets.size - typed} with strict locals and no types get none"
       if write
-        unwritten = SuggestSigs.write(@config, suggestions)
+        unwritten = SuggestTypes.write(@config, suggestions)
         unwritten.each { |path, reason| @out.puts "Not written to #{path}: #{reason}" }
         @out.puts "Wrote types into #{count(typed - unwritten.size, 'template')}."
       end

@@ -24,4 +24,5 @@ Gem::Specification.new do |spec|
   spec.add_dependency "erubi", ">= 1.11"
   spec.add_dependency "herb", ">= 0.11", "< 0.12"
   spec.add_dependency "prism", ">= 1.0"
+  spec.add_dependency "rbs", ">= 3.4", "< 5"
 end

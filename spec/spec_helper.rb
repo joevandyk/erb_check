@@ -60,6 +60,11 @@ end
 
 RSpec.configure do |config|
   config.include FixtureApp
+  # Typed locals need Rails to read `locals:` across lines, as Rails 8.1 does; read them that way on every Rails CI
+  # runs, and stub the one-line pattern back where an example is about an older Rails.
+  config.before do |example|
+    stub_const("ErbCheck::Contracts::STRICT_LOCALS", ErbCheck::Contracts::MULTILINE_LOCALS) unless example.metadata[:installed_rails]
+  end
   config.disable_monkey_patching!
   config.order = :random
 end

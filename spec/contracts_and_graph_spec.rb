@@ -3,43 +3,36 @@
 require "spec_helper"
 
 RSpec.describe ErbCheck::Contracts do
-  it "reads strict locals with Rails' own pattern" do
+  it "reads strict locals with Rails' own pattern", :installed_rails do
     expect(described_class::STRICT_LOCALS.source).to eq(ActionView::Template::STRICT_LOCALS_REGEX.source)
   end
 
-  it "reads strict locals, their types and the template's directives" do
+  it "reads strict locals, their RBS types and the template's directives" do
     contracts = described_class.new(<<~ERB)
-      <%# locals: (order:, compact: nil, **options) -%>
-      <%# locals_sig: sig { params(order: ::Order, compact: T.nilable(T::Boolean)).void } %>
+      <%# locals: (
+        #: ::Order
+        order:,
+        #: bool?
+        compact: nil,
+        **options
+      ) -%>
       <%# typed: false %>
       <%= order.token %>
     ERB
 
     expect(contracts.params.map { |p| [p.kind, p.name, p.default] }).to eq([[:required, "order", nil], [:optional, "compact", "nil"], [:rest, "options", nil]])
-    expect(contracts.locals_sig.text).to eq("order: ::Order, compact: T.nilable(T::Boolean)")
-    expect(contracts.source.byteslice(contracts.locals_sig.offset, 5)).to eq("order")
+    expect(contracts.typed_params.transform_values { |t| t.rbs.text }).to eq("order" => "::Order", "compact" => "bool?")
+    expect(contracts.source.byteslice(contracts.typed_params["order"].rbs.offset, 7)).to eq("::Order")
     expect(contracts.typed_names).to eq(%w[order compact])
     expect(contracts.typed).to eq("false")
     expect(contracts.ignore_reason).to be_nil
   end
 
-  it "reads locals_sig only as `sig { params(...).void }`, and names the line of any other form" do
-    standard = described_class.new("<%# locals: (order:) -%>\n<%# locals_sig: sig { params(order: ::Order).void } %>\n")
-    expect(standard.typed_names).to eq(%w[order])
-    expect(standard.malformed_locals_sig_line).to be_nil
-
-    ["order: ::Order", "sig { params(order: ::Order) }"].each do |written|
-      contracts = described_class.new("<%# locals: (order:) -%>\n<%# locals_sig: #{written} %>\n")
-      expect(contracts.locals_sig).to be_nil
-      expect(contracts.typed_names).to eq([])
-      expect(contracts.malformed_locals_sig_line).to eq(2)
-    end
-  end
-
-  it "refuses a config contract whose locals_sig isn't `sig { params(...).void }`" do
-    contract = ->(sig) { { "contracts" => { "app/views/a/_b.html.erb" => { "locals" => "x:", "locals_sig" => sig } } } }
-    expect { ErbCheck::Config.new("/app", contract.call("x: Integer")) }.to raise_error(ArgumentError, %r{app/views/a/_b})
-    expect { ErbCheck::Config.new("/app", contract.call("sig { params(x: Integer).void }")) }.not_to raise_error
+  it "refuses a config contract with a locals_sig" do
+    contract = ->(extra) { { "contracts" => { "app/views/a/_b.html.erb" => { "locals" => "x:" }.merge(extra) } } }
+    expect { ErbCheck::Config.new("/app", contract.call("locals_sig" => "sig { params(x: Integer).void }")) }
+      .to raise_error(ArgumentError, %r{contracts no longer take locals_sig \(app/views/a/_b\.html\.erb\)})
+    expect { ErbCheck::Config.new("/app", contract.call({})) }.not_to raise_error
   end
 
   it "skips a template only with the ignore directive, keeping its reason" do

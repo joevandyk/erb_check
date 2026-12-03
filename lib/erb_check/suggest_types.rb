@@ -1,11 +1,12 @@
 # frozen_string_literal: true
 
 module ErbCheck
-  # Types for the locals of each template that declares strict locals without typing them, from the types Sorbet
-  # gives the values its literal callers pass. A local is typed only when every caller passes it a typed value and they agree; it's
-  # nilable when a caller can pass nil or its default is nil. Every other local is left out, with the reason.
-  class SuggestSigs
-    # `line` is the template's `locals:` line; `types` is { name => type expression }, empty when no local is typed.
+  # RBS types for the locals of each template that declares strict locals without typing them, from the types
+  # Sorbet gives the values its literal callers pass. A local is typed only when every caller passes it a typed
+  # value and they agree; it's nilable when a caller can pass nil or its default is nil. Every other local is left
+  # out, with the reason.
+  class SuggestTypes
+    # `line` is the template's `locals:` line; `types` is { name => RBS }, empty when no local is typed.
     Suggestion = Data.define(:path, :line, :types, :notes)
 
     # The templates to suggest for, limited to `patterns` (paths, directories or globs) when any are given.
@@ -15,7 +16,8 @@ module ErbCheck
         path = template.path
         source = inventory.source(template)
         contracts = Contracts.new(source)
-        next if contracts.ignore_reason || source.match?(Contracts::LOCALS_SIG) || contracts.typed_block.any? || config.contract(path)&.key?("locals_sig")
+        # A template with a locals_sig is convert-locals' to type.
+        next if contracts.ignore_reason || source.match?(Contracts::LOCALS_SIG) || contracts.typed?
 
         path if contracts.strict_locals && contracts.params.any? { |p| p.kind != :rest }
       end
@@ -37,38 +39,26 @@ module ErbCheck
         typed.reject { |_, type| usable.include?(type) }.each_key do |name|
           notes << "#{name} left out: its callers' type #{typed.delete(name)} can't be named outside them"
         end
-        suggestion(path, typed, notes)
+        rbs = typed.filter_map do |name, type|
+          [name, RbsType.from_sorbet(type)]
+        rescue RbsType::Unsupported => e
+          notes << "#{name} left out: its callers' type #{type} can't be written in RBS: #{e.message}"
+          nil
+        end
+        suggestion(path, rbs.to_h, notes)
       end
     end
 
-    # Writes each suggestion's types into its template's `locals:` as a typed block, or on a Rails that reads
-    # `locals:` only on one line, as a locals_sig line after it. Returns [path, reason] for each it couldn't write.
+    # Writes each suggestion's types into its template's `locals:`. Returns [path, reason] for each it couldn't.
     def self.write(config, suggestions)
       suggestions.reject { |s| s.types.empty? }.filter_map do |s|
         file = config.path(s.path)
-        source = File.binread(file)
-        if Contracts.multiline?
-          result = TypedBlock.rewrite(source, s.types)
-          next [s.path, result.reason] unless result.source
+        result = TypedBlock.rewrite(File.binread(file), s.types)
+        next [s.path, result.reason] unless result.source
 
-          File.binwrite(file, result.source)
-        else
-          File.binwrite(file, with_locals_sig(source, s.types))
-        end
+        File.binwrite(file, result.source)
         nil
       end
-    end
-
-    def self.with_locals_sig(source, types)
-      match = source.match(Contracts::STRICT_LOCALS)
-      close = source.index("%>", match.end(0))
-      indent = source.byteslice(TypedBlock.line_start(source, match.begin(0)), source.bytesize)[/\A[ \t]*/]
-      trim = source.byteslice(close - 1, 1) == "-" ? "-" : ""
-      lines = source.lines
-      line = source.byteslice(0, close).count("\n") + 1
-      lines[line - 1] = lines[line - 1].chomp + "\n"
-      lines.insert(line, "#{indent}<%# locals_sig: sig { params(#{types.map { |n, t| "#{n}: #{t}" }.join(', ')}).void } #{trim}%>\n")
-      lines.join
     end
 
     private

@@ -3,7 +3,7 @@
 require "spec_helper"
 
 # End to end with real Sorbet: values controllers and helpers pass in render calls are checked against the partial's
-# locals_sig, and reported where they're written.
+# types, and reported where they're written.
 RSpec.describe "erb_check check on Ruby callers" do
   RUBY_CALLER_STUBS = <<~RBI
     # typed: true
@@ -33,7 +33,7 @@ RSpec.describe "erb_check check on Ruby callers" do
             render partial: "widgets/card", collection: [Widget.new], as: :widget
             # The controller's own error, on a value's line, is Sorbet's to report, not a rejected local.
             render partial: "widgets/card", locals: { widget: Widget.new.cuont }
-            # A local no locals_sig types takes anything.
+            # An untyped local takes anything.
             render partial: "widgets/plain", locals: { thing: 1 }
             render partial: "widgets/card", locals: { widget: Widget.new, note: 1 }
           end
@@ -54,8 +54,11 @@ RSpec.describe "erb_check check on Ruby callers" do
       "app/views/gadgets/show.html.erb" => "<p>show</p>\n",
       "app/views/widgets/_plain.html.erb" => "<%# locals: (thing:) -%>\n<%= thing %>\n",
       "app/views/widgets/_card.html.erb" => <<~ERB,
-        <%# locals: (widget:, note: nil) -%>
-        <%# locals_sig: sig { params(widget: ::Widget).void } %>
+        <%# locals: (
+          #: ::Widget
+          widget:,
+          note: nil
+        ) -%>
         <p><%= widget.count %></p>
       ERB
     }
@@ -68,7 +71,7 @@ RSpec.describe "erb_check check on Ruby callers" do
     ])
   end
 
-  it "reports a value a controller or helper passes that the partial's locals_sig rejects, at the value's line" do
+  it "reports a value a controller or helper passes that the partial's types reject, at the value's line" do
     with_app(ruby_caller_files) do |root|
       _, findings, compiler, = check(root, ruby_caller_snapshot)
       card = "app/views/widgets/_card.html.erb's locals declare [ERB1004]"

@@ -1,22 +1,22 @@
 # frozen_string_literal: true
 
 module ErbCheck
-  # Writes types into a template's `locals:` declaration as a typed block, one `#:` comment above each typed local:
+  # Writes RBS types into a template's `locals:` declaration, one `#:` comment above each typed local:
   #
   #   <%# locals: (
-  #     #: ::Order
+  #     #: Order
   #     order:,
   #     compact: false
   #   ) -%>
   module TypedBlock
     Result = Data.define(:source, :reason) # source when written, reason when not
 
-    # The template with `types` ({ name => type expression }) written into its `locals:` declaration, and its
-    # locals_sig removed.
+    # The template with `types` ({ name => RBS }) written into its `locals:` declaration, and any locals_sig
+    # line removed. Whatever follows the declaration, a blank line included, is left as it was.
     def self.rewrite(source, types)
       source = source.b
       return refused("Rails #{::ActionView.version} reads `locals:` only on one line") unless Contracts.multiline?
-      return refused("it types its locals in `locals:` already") if Contracts.new(source).typed_block.any?
+      return refused("its `locals:` has `#:` types already") if Contracts.new(source).typed?
 
       source = without_locals_sig(source)
       match = source.match(Contracts::STRICT_LOCALS) or return refused("it has no `locals:` declaration")
@@ -25,7 +25,9 @@ module ErbCheck
       tail = source.byteslice(match.end(0), close - match.end(0))
       line_start = line_start(source, open)
       indent = source.byteslice(line_start, open - line_start)
-      return refused("something shares a line with `locals:`") unless source.byteslice(open, 3) == "<%#" && tail.match?(/\A\s*-?\z/) && indent.strip.empty?
+      unless source.byteslice(open, 3) == "<%#" && tail.match?(/\A\s*-?\z/) && indent.strip.empty?
+        return refused("something shares a line with `locals:`")
+      end
 
       parsed = Prism.parse("def x(#{match[1]}\n); end")
       return refused("its `locals:` has comments") if parsed.comments.any?
@@ -36,20 +38,13 @@ module ErbCheck
 
       lines = params.flat_map do |param|
         type = types[param.name.to_s] if param.respond_to?(:name) && param.name
-        [*("#{indent}  #: #{type.gsub(/\s*\n\s*/, ' ')}" if type), "#{indent}  #{param.slice},"]
+        [*("#{indent}  #: #{type}" if type), "#{indent}  #{param.slice},"]
       end
-      # Rails appends `, &_` to the declaration, so a trailing comma wouldn't compile.
+      # Rails continues the signature after the declaration, so a trailing comma wouldn't compile.
       lines[-1] = lines[-1].delete_suffix(",")
       block = "<%# locals: (\n#{lines.join("\n")}\n#{indent}) #{'-' if tail.include?('-')}%>"
-      written = source.byteslice(0, open) + block + source.byteslice(close + 2..)
-      check(written, types)
+      check(source.byteslice(0, open) + block + source.byteslice(close + 2..), types)
     end
-
-    def self.line_start(source, offset)
-      offset.zero? ? 0 : (source.rindex("\n", offset - 1) || -1) + 1
-    end
-
-    def self.refused(reason) = Result.new(source: nil, reason:)
 
     # Refuses a rewrite Rails or erb_check would read other than as intended.
     def self.check(written, types)
@@ -60,12 +55,20 @@ module ErbCheck
 
         return refused("Rails couldn't compile the typed `locals:`")
       end
-      return refused("erb_check wouldn't read the types back") unless contracts.typed_block.transform_values(&:text) == types.transform_values { |t| t.gsub(/\s*\n\s*/, " ") }
+      problem = contracts.problems.first
+      return refused("erb_check would report: #{problem.message}") if problem
+      return refused("erb_check wouldn't read the types back") unless contracts.typed_params.transform_values { |t| t.rbs.text } == types
 
       Result.new(source: written, reason: nil)
     end
 
-    # The source without its locals_sig tag, and without its line when the tag is alone on it.
+    def self.refused(reason) = Result.new(source: nil, reason:)
+
+    def self.line_start(source, offset)
+      offset.zero? ? 0 : (source.rindex("\n", offset - 1) || -1) + 1
+    end
+
+    # The source without its locals_sig, and without the locals_sig's line when it's alone on it.
     def self.without_locals_sig(source)
       match = source.match(Contracts::LOCALS_SIG) or return source
       start = match.begin(0)
@@ -79,21 +82,42 @@ module ErbCheck
       source.byteslice(0, start) + source.byteslice(finish..)
     end
 
-    # { path => Result } for each of `sources` ({ path => source }) with a locals_sig, its types moved into `locals:`.
+    # { path => Result } for each of `sources` ({ path => source }) with a locals_sig: its types written into
+    # `locals:` in RBS. Reads both `sig { params(...).void }` and the bare `name: Type, ...` erb_check 0.1 read.
     def self.convert(sources)
       sources.filter_map do |path, source|
-        contracts = Contracts.new(source)
-        next unless source.match?(Contracts::LOCALS_SIG)
+        source = source.b
+        matches = source.to_enum(:scan, Contracts::LOCALS_SIG).map { Regexp.last_match }
+        next if matches.empty?
 
-        result = if contracts.malformed_locals_sig_line
-          refused("its locals_sig isn't `sig { params(...).void }`")
-        elsif !contracts.strict_locals
-          refused("it has no `locals:` declaration")
-        else
-          rewrite(source, contracts.sig_params.transform_values(&:text))
-        end
-        [path, result]
+        [path, convert_one(source, matches)]
       end.to_h
+    end
+
+    def self.convert_one(source, matches)
+      return refused("it has #{matches.size} locals_sig lines") if matches.size > 1
+
+      types = sig_types(matches.first[1]) or return refused("its locals_sig isn't a list of `name: Type`")
+      rbs = {}
+      types.each do |name, sorbet|
+        rbs[name] = RbsType.from_sorbet(sorbet)
+      rescue RbsType::Unsupported => e
+        return refused("the type of #{name} can't be written in RBS: #{e.message}")
+      end
+      rewrite(source, rbs)
+    end
+
+    # { name => Sorbet type } from a locals_sig's text, nil when it isn't a list of `name: Type`.
+    def self.sig_types(text)
+      inner = text[/\Asig\s*\{\s*params\((.*)\)\.void\s*\}\z/m, 1] || text
+      call = Prism.parse("params(#{inner})")
+      return unless call.success?
+
+      hash = call.value.statements.body.first.arguments&.arguments
+      return unless hash&.size == 1 && hash.first.is_a?(Prism::KeywordHashNode)
+      return unless hash.first.elements.all? { |el| el.is_a?(Prism::AssocNode) && el.key.is_a?(Prism::SymbolNode) }
+
+      hash.first.elements.to_h { |el| [el.key.unescaped, el.value.slice] }
     end
   end
 end

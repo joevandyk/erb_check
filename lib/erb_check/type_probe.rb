@@ -16,10 +16,11 @@ module ErbCheck
       @dir = config.output_path(dir_name)
     end
 
-    # `sites` is { app-relative path => [[key, value node], ...] }, the nodes parsed from the file as it is on disk.
+    # `sites` is { app-relative path => [[key, value node, text], ...] }, the nodes parsed from the file as it is on
+    # disk. `text`, when given, is asked about in the node's place; one node can be asked about in several texts.
     # Returns { key => type expression } for the values Sorbet types with an expression usable anywhere.
     def types(sites)
-      output, lines = run(sites.transform_values { |list| list.map { |key, node| [key, node, "T.reveal_type("] } })
+      output, lines = run(sites.transform_values { |list| list.map { |key, node, text| [key, node, "T.reveal_type(", text] } })
       found = {}
       output.each_line do |line|
         next unless (match = line.match(/\A(.+\.rb):(\d+): Revealed type: `([^`]+)`/))
@@ -118,13 +119,19 @@ module ErbCheck
         generated = File.join(@dir, "#{Digest::SHA256.hexdigest(path)[0, 16]}.rb")
         out = +"# typed: true\n".b
         cursor = 0
-        file_sites.sort_by { |_, node| node.location.start_offset }.each do |key, node, prefix|
-          next if node.location.start_offset < cursor
+        file_sites.group_by { |_, node| node.location.start_offset }.sort_by(&:first).each do |start, group|
+          next if start < cursor
 
-          out << source.byteslice(cursor...node.location.start_offset)
-          out << prefix.b << "\n"
-          lines[[generated, out.count("\n")]] = key
-          out << node.slice.b << "\n)"
+          node = group.first[1]
+          out << source.byteslice(cursor...start)
+          out << "(" if group.size > 1
+          group.each_with_index do |(key, _, prefix, text), index|
+            out << "; " if index.positive?
+            out << prefix.b << "\n"
+            lines[[generated, out.count("\n")]] = key
+            out << (text || node.slice).b << "\n)"
+          end
+          out << ")" if group.size > 1
           cursor = node.location.end_offset
         end
         out << source.byteslice(cursor..)

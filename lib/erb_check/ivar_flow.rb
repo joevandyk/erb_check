@@ -25,6 +25,10 @@ module ErbCheck
     # { [controller, ivar] => Set of [file, line, value] }.
     attr_reader :untyped_writes
 
+    # Sorbet runs that type values reading other ivars (`@shop = @organization.shop`), each from the types the
+    # previous pass found; a chain longer than this stays untyped past its end.
+    PASSES = 3
+
     # The layout ivars read as nil on the render paths that never assign them: { controller => [ivar] }.
     attr_reader :assumed_nil
 
@@ -40,16 +44,21 @@ module ErbCheck
       @controllers = snapshot.fetch("controllers").to_h { |c| [c["name"], c] }
       @trees = {}
       @digests = {}
-      @records = Hash.new { |h, k| h[k] = [] }
-      @written = Hash.new { |h, k| h[k] = [] } # beside each record, what its state may have written
-      @untyped_writes = Hash.new { |h, k| h[k] = Set.new }
       @assumed_nil = {}
       @valid = @graph.rendering_controllers.filter_map { |name| @controllers[name] }.select { |c| fresh?(c["ivar_flow"]) }
       files = @valid.flat_map { |c| c["ivar_flow"]["sources"].keys }.uniq
-      probe = IvarTypes.new(config, files)
-      @types = probe.types
-      @probed = probe.probed
-      @valid.each { |controller| analyze(controller) }
+      @probe = IvarTypes.new(config, files)
+      @types = @probe.types
+      @asked = Set.new
+      PASSES.times do
+        analyze_all
+        @requests -= @asked
+        break if @requests.empty?
+
+        @asked.merge(@requests)
+        @types.merge!(@probe.types_with(@requests.to_a))
+      end
+      analyze_all unless @requests.empty?
     end
 
     # A graph edge without a modeled execution is unknown, even if another action sets the ivar. A template
@@ -161,6 +170,14 @@ module ErbCheck
         file = @config.path(path)
         File.file?(file) && (@digests[file] ||= Digest::SHA256.file(file).hexdigest) == digest
       end
+    end
+
+    def analyze_all
+      @records = Hash.new { |h, k| h[k] = [] }
+      @written = Hash.new { |h, k| h[k] = [] } # beside each record, what its state may have written
+      @untyped_writes = Hash.new { |h, k| h[k] = Set.new }
+      @requests = Set.new
+      @valid.each { |controller| analyze(controller) }
     end
 
     def analyze(controller)
@@ -281,12 +298,13 @@ module ErbCheck
       when Prism::StatementsNode
         node.body.reduce(active) { |list, child| execute(child, list) }
       when Prism::InstanceVariableWriteNode
+        reads = @probe.reads(@file, node.location.start_offset)
+        # A value that can write an ivar it reads may read it before or after the write.
+        reads = nil if reads&.any? && !((found = effects(node.value)) && (found.last & reads).empty?)
         execute(node.value, active).map do |s|
           next s if s.returned
 
-          site = [@file, node.location.start_offset]
-          value = @types[site]
-          @untyped_writes[[@controller["name"], node.name.to_s]] << [@file, node.location.start_line, node.value.slice] if !value && @probed.include?(site)
+          value = assigned(node, reads, s.values)
           state(s.values.merge(node.name.to_s => value), s.rendered, s.returned, wrote(s.written, [node.name.to_s]))
         end
       when Prism::IfNode, Prism::UnlessNode
@@ -338,6 +356,27 @@ module ErbCheck
         clause = clause.subsequent
       end
       merge(body + rescues)
+    end
+
+    # The type Sorbet gave the assigned value, where the ivars it reads have the types `values` gives them. A value
+    # Sorbet was asked about and couldn't type is recorded for `report`.
+    def assigned(node, reads, values)
+      return if reads.nil?
+
+      if reads.empty?
+        key = [@file, node.location.start_offset]
+      else
+        env = reads.map { |name| [name, values[name]] }
+        return if env.any? { |_, type| type.nil? }
+
+        key = [@file, node.location.start_offset, env]
+        @requests << key unless @types.key?(key) || @asked.include?(key)
+      end
+      type = @types[key]
+      if type.nil? && (reads.empty? || @asked.include?(key))
+        @untyped_writes[[@controller["name"], node.name.to_s]] << [@file, node.location.start_line, node.value.slice]
+      end
+      type
     end
 
     def call(node, states)

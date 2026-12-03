@@ -148,6 +148,34 @@ RSpec.describe "controller ivars" do
     end
   end
 
+  it "types a value that reads another ivar from that ivar's type on the path, over several passes" do
+    controllers = { "IvarOrdersController" => <<~RUBY }
+      class IvarOrdersController < ActionController::Base
+        def show
+          @order = Order.find(params[:id])
+          @total = @order.total
+          @chain = @total.succ
+          @maybe = Order.find_by(id: 1)
+          @safe_total = @maybe&.total
+          @unknown = mystery
+          @from_unknown = @unknown.total
+          @in_block = [1].map { @order.total }
+          @rewritten = [@order.total, replace_order].first
+        end
+        private
+        def replace_order; @order = Other.new; 1; end
+      end
+    RUBY
+    view = "<%= [@total, @chain, @safe_total, @from_unknown, @in_block, @rewritten] %>\n<%= @chain.nope %>\n"
+    flow_app(controllers, "ivar_orders/show" => view) do |root, data|
+      diagnostics, _, compiler, output = check(root, data)
+      expect(diagnostics.map { |d| [d.line, d.message] }).to eq([[2, "Method `nope` does not exist on `Integer`"]]), output
+      types = inferred(compiler, "ivar_orders/show").first
+      expect(types).to include("@total" => "::Integer", "@chain" => "::Integer", "@safe_total" => "T.nilable(::Integer)")
+      expect(types.keys).not_to include("@from_unknown", "@in_block", "@rewritten")
+    end
+  end
+
   it "uses inherited actions and Rails' ordered callbacks, only/except and skips" do
     controllers = {
       "IvarParentController" => <<~RUBY,

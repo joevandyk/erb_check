@@ -370,7 +370,13 @@ module ErbCheck
     end
 
     def publish(path)
-      diagnostics = (@own[path] + @found[path].values.flatten).uniq { |d| [d["range"], d["message"]] }
+      reports = @found[path].values
+      # As in `check`: code a program finds needless counts only if every program reported so far does.
+      found = reports.flatten.reject do |d|
+        Diagnostics::NEEDLESS.include?(d["code"].to_s) &&
+          reports.any? { |list| list.none? { |x| x["range"] == d["range"] && x["message"] == d["message"] } }
+      end
+      diagnostics = (@own[path] + found).uniq { |d| [d["range"], d["message"]] }
       @client.write("method" => "textDocument/publishDiagnostics",
                     "params" => { "uri" => uri_for(path), "diagnostics" => diagnostics })
     end

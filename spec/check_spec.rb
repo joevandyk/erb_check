@@ -355,6 +355,31 @@ RSpec.describe "erb_check check" do
     end
   end
 
+  it "reports code dead in one context only when every context that checks the template finds it dead" do
+    app = CONTROLLERS.merge(
+      "stubs.rbi" => STUBS,
+      "app/views/widgets/show.html.erb" => "<%= render 'shared/panel' %>\n",
+      "app/views/gadgets/show.html.erb" => "<%= render 'shared/panel' %>\n",
+      "app/views/shared/_panel.html.erb" => <<~ERB,
+        <% if maybe_widget %>yes<% else %><%= "none" %><% end %>
+        <%= maybe_widget&.count %>
+        <% if 1 %>a<% else %><%= "dead" %><% end %>
+      ERB
+    )
+    # GadgetsController's helper may return nil; WidgetsController's never does.
+    data = snapshot(controllers: [
+      { name: "WidgetsController", path: "widgets", actions: %w[show], helper_methods: [%w[maybe_widget Widget]] },
+      { name: "GadgetsController", path: "gadgets", actions: %w[show], helper_methods: [["maybe_widget", "T.nilable(Widget)"]] },
+    ])
+    with_app(app) do |root|
+      diagnostics, _, _, output = check(root, data)
+
+      # The control: Sorbet reports lines 1 and 2 as needless in WidgetsController's program, line 3 in both.
+      expect(output.scan(/_panel\.html\.erb\.\h+\.rb:\d+: (?:This code is unreachable|.*can never be nil) /).size).to eq(4), output
+      expect(diagnostics.map { |d| [d.line, d.code, d.contexts] }).to eq([[3, "7006", %w[GadgetsController WidgetsController]]]), output
+    end
+  end
+
   it "reports a clean app as clean" do
     clean = {
       "stubs.rbi" => STUBS, "app/controllers/widgets_controller.rb" => CONTROLLERS["app/controllers/widgets_controller.rb"],

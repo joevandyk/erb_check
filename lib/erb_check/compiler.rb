@@ -109,6 +109,17 @@ module ErbCheck
       counts.map { |(file, value), n| [[file, lines[[file, value]].sort, value], n] }.sort_by { |(file, ls, _), n| [-n, file, ls] }
     end
 
+    # The ivars a program reads as nil on render paths that never assign them: { controller => [ivar] }.
+    def assumed_nil
+      return {} unless @ivar_flow
+
+      found = Hash.new { |h, k| h[k] = Set.new }
+      @ivar_coverage.each_value do |program|
+        program["controllers"].each { |c| found[c].merge(@ivar_flow.assumed_nil.fetch(c, []) & program["types"].keys) }
+      end
+      found.reject { |_, names| names.empty? }.transform_values { |names| names.sort }
+    end
+
     def forget_ivar_types
       had_types = !@ivar_flow.nil?
       @ivar_flow = nil

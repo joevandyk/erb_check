@@ -25,6 +25,9 @@ module ErbCheck
     # { [controller, ivar] => Set of [file, line, value] }.
     attr_reader :untyped_writes
 
+    # The layout ivars read as nil on the render paths that never assign them: { controller => [ivar] }.
+    attr_reader :assumed_nil
+
     # `view_writes` are the ivars a template or view helper may write, which a partial can't take from the
     # template that renders it; nil when a view may write any. A layout follows the page it's rendered with:
     # `page_writes` is each template's own writes ({ ivar => literal's type, or nil when it can't be typed }), and
@@ -40,6 +43,7 @@ module ErbCheck
       @records = Hash.new { |h, k| h[k] = [] }
       @written = Hash.new { |h, k| h[k] = [] } # beside each record, what its state may have written
       @untyped_writes = Hash.new { |h, k| h[k] = Set.new }
+      @assumed_nil = {}
       @valid = @graph.rendering_controllers.filter_map { |name| @controllers[name] }.select { |c| fresh?(c["ivar_flow"]) }
       files = @valid.flat_map { |c| c["ivar_flow"]["sources"].keys }.uniq
       probe = IvarTypes.new(config, files)
@@ -81,7 +85,7 @@ module ErbCheck
     def layout_values(name)
       (@layout_values ||= {})[name] ||= begin
         sites = layout_sites(name) if @view_writes
-        sites ? layout_join(layout_renders(name, sites)) : {}
+        sites ? layout_join(name, layout_renders(name, sites)) : {}
       end
     end
 
@@ -107,8 +111,20 @@ module ErbCheck
       end
     end
 
-    def layout_join(renders)
-      join_values(renders.map(&:first))
+    # An ivar a render path never wrote reads as nil there: Ruby's unassigned ivar. Only for a controller whose every
+    # layout render the flow reached (`layout_sites`), and only for an ivar some path assigns a typed value.
+    def layout_join(name, renders)
+      names = renders.flat_map { |values, _| values.keys }.uniq
+      filled = renders.map do |values, written|
+        next values if written == ALL
+
+        values.merge(names.reject { |n| values.key?(n) || written.include?(n) }.to_h { |n| [n, "::NilClass"] })
+      end
+      joined = join_values(filled)
+      plain = join_values(renders.map(&:first))
+      nils = joined.keys.reject { |n| plain[n] == joined[n] }
+      (@assumed_nil[name] = nils) if nils.any?
+      joined
     end
 
     # The render calls in the controller's code that can render a layout, or nil when the flow didn't run one.

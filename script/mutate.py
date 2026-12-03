@@ -122,6 +122,11 @@ ROWS = [
   ("rendered pages' writes ignored", G+"compiler.rb", "page_writes: with_rendered_pages(page_writes)", "page_writes: page_writes", 1),
   ("rendered pages not followed", G+"compiler.rb", "          queue.concat(inside[template.path])\n", "", 1),
   ("pages rendered from partials trusted", G+"compiler.rb", "rendered_pages.select { |_, callers| callers.any?(&:partial?) }.keys", "[]", 1),
+  ("unassigned not nil", G+"ivar_flow.rb", "        next values if written == ALL\n", "        next values\n", 1),
+  ("unbounded paths read as nil", G+"ivar_flow.rb", "        next values if written == ALL\n\n", "", 1),
+  ("written paths read as nil", G+"ivar_flow.rb", "values.key?(n) || written.include?(n)", "values.key?(n)", 1),
+  ("nil log counts unread ivars", G+"compiler.rb", "@ivar_flow.assumed_nil.fetch(c, []) & program[\"types\"].keys", "@ivar_flow.assumed_nil.fetch(c, [])", 1),
+  ("nil log counts every ivar", G+"ivar_flow.rb", "nils = joined.keys.reject { |n| plain[n] == joined[n] }", "nils = joined.keys", 1),
 ]
 only = sys.argv[1:]
 missed = []

@@ -669,10 +669,12 @@ RSpec.describe "controller ivars" do
     }
     flow_app(controllers, views) do |root, data|
       diagnostics, _, compiler, output = check(root, data)
+      # edit never assigns @title, so the layout may see nil: both of the union's members lack `totl`.
       expect(diagnostics.map { |d| [d.path.delete_prefix("app/views/"), d.line] }).to contain_exactly(
-        ["layouts/ivar_orders.html.erb", 1], ["ivar_orders/_nav.html.erb", 1],
+        ["layouts/ivar_orders.html.erb", 1], ["layouts/ivar_orders.html.erb", 2], ["layouts/ivar_orders.html.erb", 2],
+        ["ivar_orders/_nav.html.erb", 1],
       ), output
-      expect(inferred(compiler, "layouts/ivar_orders")).to eq([{ "@order" => "::Order" }])
+      expect(inferred(compiler, "layouts/ivar_orders")).to eq([{ "@order" => "::Order", "@title" => "T.nilable(::Order)" }])
       expect(inferred(compiler, "layouts/ivar_plain")).to eq([{}])
     end
   end
@@ -820,6 +822,53 @@ RSpec.describe "controller ivars" do
       expect(diagnostics.map { |d| [d.path.delete_prefix("app/views/"), d.line] }).to eq([["layouts/ivar_pages.html.erb", 1]]), output
       # A page erb_check can't see may assign anything a view assigns.
       expect(inferred(compiler, "layouts/ivar_other")).to eq([{}])
+    end
+  end
+
+  it "reads a layout ivar some render paths never assign as nil on those paths" do
+    controllers = {
+      "IvarNilController" => <<~RUBY,
+        class IvarNilController < ActionController::Base
+          def index; @hide_nav = Order.new; @title = "Index"; @mixed = Order.new; @paged = Order.new; @own = Order.new; @both = 1; end
+          def show; @mixed = helper_value if params[:x]; @both = 2; end
+          private
+          def helper_value; Other.new; end
+        end
+      RUBY
+      "IvarNilAllController" => <<~RUBY,
+        class IvarNilAllController < ActionController::Base
+          before_action { self }
+          def index; @hide_nav = Order.new; end
+          def show; end
+        end
+      RUBY
+    }
+    views = {
+      "ivar_nil/index" => "<p>index</p>\n", "ivar_nil/show" => "<% @paged = @title %>\n",
+      "layouts/ivar_nil" => "<%= @hide_nav.nope %>\n<%= @title %>\n<%= @mixed %>\n<%= @paged %>\n<%= @never %>\n" \
+                            "<% @own = 1 %><%= @own %>\n<%= @both %>\n",
+      "ivar_nil_all/index" => "<p>index</p>\n", "ivar_nil_all/show" => "<p>show</p>\n",
+      "layouts/ivar_nil_all" => "<%= @hide_nav %>\n",
+    }
+    flow_app(controllers, views) do |root, data|
+      diagnostics, _, compiler, output = check(root, data)
+      # @mixed is written on show with a value Sorbet can't type, @paged by show's page and @own by the layout itself:
+      # none reads as nil. @never, which nothing assigns, stays unknown.
+      expect(inferred(compiler, "layouts/ivar_nil")).to eq(
+        [{ "@hide_nav" => "T.nilable(::Order)", "@title" => "T.nilable(::String)", "@both" => "::Integer" }]
+      )
+      expect(diagnostics.select(&:template?).map { |d| [d.path.delete_prefix("app/views/"), d.line] }.uniq).to eq(
+        [["layouts/ivar_nil.html.erb", 1]]
+      ), output
+      # A callback erb_check can't follow may assign anything.
+      expect(inferred(compiler, "layouts/ivar_nil_all")).to eq([{}])
+      expect(compiler.assumed_nil).to eq({ "IvarNilController" => %w[@hide_nav @title] })
+      File.write(File.join(root, ".erbcheck.yml"), YAML.dump("roots" => %w[app/views], "route_helper_modules" => [],
+                                                             "sorbet" => [sorbet_binary, "--no-config", "--silence-dev-message", "--dir", "."]))
+      out = StringIO.new
+      ErbCheck::CLI.new(["report", "--app", root], out:).run
+      expect(out.string).to include("Layout ivars read as nil where a render path never assigns them: 2 in 1 controller\n" \
+                                    "  IvarNilController: @hide_nav, @title\n")
     end
   end
 end

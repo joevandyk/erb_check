@@ -8,7 +8,9 @@ module ErbCheck
   # value means unknown, including on a branch that never assigns it. Only Sorbet supplies types.
   # States are recorded at render calls, not at the end of methods that may already have rendered.
   class IvarFlow
-    State = Data.define(:values, :rendered, :returned)
+    # `written`: the ivars the path may have written, or ALL when that's unbounded.
+    State = Data.define(:values, :rendered, :returned, :written)
+    ALL = :all
 
     # Library calls that write or remove ivars, or run code chosen at runtime (by name, on self, or
     # Devise's helpers setting @current_<scope>). Every other method outside the app is assumed to
@@ -32,6 +34,7 @@ module ErbCheck
       @trees = {}
       @digests = {}
       @records = Hash.new { |h, k| h[k] = [] }
+      @written = Hash.new { |h, k| h[k] = [] } # beside each record, what its state may have written
       @untyped_writes = Hash.new { |h, k| h[k] = Set.new }
       @valid = @graph.rendering_controllers.filter_map { |name| @controllers[name] }.select { |c| fresh?(c["ivar_flow"]) }
       files = @valid.flat_map { |c| c["ivar_flow"]["sources"].keys }.uniq
@@ -123,7 +126,8 @@ module ErbCheck
         implicit = [controller["name"], "#{controller['name']}##{action}"]
         @records[implicit] # An empty list is a proven unreachable implicit render.
         callbacks = @metadata["callbacks"]
-        states = [state]
+        # An app initializer can set ivars before any callback runs.
+        states = [state({}, false, false, @metadata["methods"].key?("initialize") ? ALL : Set.new)]
         callbacks.reject { |c| c["kind"] == "after" }.each do |callback|
           applies = applicability(callback, action)
           next if applies == false
@@ -133,7 +137,7 @@ module ErbCheck
             # subsequent callbacks/actions execute from unknown state; Rails performs even implicit
             # rendering inside that yield, before the wrapper resumes. The wrapper's own renders are
             # unmodeled edges, so they cannot borrow these action facts.
-            states = states.map { |s| state({}, s.rendered, s.returned) }
+            states = states.map { |s| state({}, s.rendered, s.returned, ALL) }
             next
           end
 
@@ -146,10 +150,13 @@ module ErbCheck
           end
           taken = invoke(callback["method"], states)
           states = merge(applies.nil? ? states + taken : taken)
-          states = states.reject(&:rendered).map { |s| state(s.values) }
+          states = states.reject(&:rendered).map { |s| state(s.values, false, false, s.written) }
         end
         invoke(action, states).each do |s|
-          @records[implicit] << s.values unless s.rendered
+          next if s.rendered
+
+          @records[implicit] << s.values
+          @written[implicit] << s.written
         end
       end
     end
@@ -206,16 +213,16 @@ module ErbCheck
       return states if library?(name)
 
       found = name && definition(name)
-      return states.map { |s| state({}, s.rendered, s.returned) } unless found && !@stack.include?(name)
+      return states.map { |s| state({}, s.rendered, s.returned, ALL) } unless found && !@stack.include?(name)
 
       file, node = found
       @stack << name
       previous = @file
       @file = file
-      result = execute(node.body, states.map { |s| state(s.values, s.rendered) })
+      result = execute(node.body, states.map { |s| state(s.values, s.rendered, false, s.written) })
       @file = previous
       @stack.pop
-      @memo[key] = result.map { |s| state(s.values, s.rendered) }
+      @memo[key] = result.map { |s| state(s.values, s.rendered, false, s.written) }
     end
 
     def execute(node, states)
@@ -234,7 +241,7 @@ module ErbCheck
           site = [@file, node.location.start_offset]
           value = @types[site]
           @untyped_writes[[@controller["name"], node.name.to_s]] << [@file, node.location.start_line, node.value.slice] if !value && @probed.include?(site)
-          state(s.values.merge(node.name.to_s => value), s.rendered, s.returned)
+          state(s.values.merge(node.name.to_s => value), s.rendered, s.returned, wrote(s.written, [node.name.to_s]))
         end
       when Prism::IfNode, Prism::UnlessNode
         other = node.is_a?(Prism::IfNode) ? node.subsequent : node.else_clause
@@ -250,7 +257,7 @@ module ErbCheck
         truthy, falsey = test(node.left, active)
         merge(truthy + execute(node.right, falsey))
       when Prism::ReturnNode
-        execute(node.arguments, active).map { |s| state(s.values, s.rendered, true) }
+        execute(node.arguments, active).map { |s| state(s.values, s.rendered, true, s.written) }
       when Prism::CallNode
         call(node, active)
       when Prism::BeginNode
@@ -274,7 +281,7 @@ module ErbCheck
       return body unless node.rescue_clause
 
       writes = effects(node.statements)&.last
-      start = states.map { |s| state(writes ? s.values.except(*writes) : {}, s.rendered, s.returned) }
+      start = states.map { |s| state(writes ? s.values.except(*writes) : {}, s.rendered, s.returned, wrote(s.written, writes)) }
       clause = node.rescue_clause
       rescues = []
       while clause
@@ -332,9 +339,10 @@ module ErbCheck
         states = states.reject(&:rendered) if node.name == :render
         key = [@controller["name"], "#{@config.path(@file)}:#{node.location.start_line}"]
         @records[key].concat(states.map(&:values))
-        states.map { |s| state(s.values, s.rendered || node.name == :render, s.returned) }
+        @written[key].concat(states.map(&:written))
+        states.map { |s| state(s.values, s.rendered || node.name == :render, s.returned, s.written) }
       when :redirect_to, :redirect_back, :redirect_back_or_to, :head, :send_data, :send_file, :send_stream
-        states.map { |s| state(s.values, true, s.returned) }
+        states.map { |s| state(s.values, true, s.returned, s.written) }
       when :raise, :fail
         []
       else
@@ -348,11 +356,13 @@ module ErbCheck
       walk(node) do |child|
         next unless child.is_a?(Prism::CallNode) && %i[render render_to_string].include?(child.name)
 
-        @records[[@controller["name"], "#{@config.path(@file)}:#{child.location.start_line}"]] << {}
+        key = [@controller["name"], "#{@config.path(@file)}:#{child.location.start_line}"]
+        @records[key] << {}
+        @written[key] << ALL
       end
       found = effects(node)
-      result = states.map { |s| state(forget(s.values, found), s.rendered, s.returned) }
-      result += result.map { |s| state(s.values, s.rendered, true) } if contains?(node, Prism::ReturnNode)
+      result = states.map { |s| state(forget(s.values, found), s.rendered, s.returned, wrote(s.written, found&.last)) }
+      result += result.map { |s| state(s.values, s.rendered, true, s.written) } if contains?(node, Prism::ReturnNode)
       result
     end
 
@@ -408,7 +418,7 @@ module ErbCheck
 
       found = effects(node)
       found &&= [found.first, Set.new]
-      states.map { |s| state(forget(s.values, found), s.rendered, s.returned) }
+      states.map { |s| state(forget(s.values, found), s.rendered, s.returned, s.written) }
     end
 
     def forget(values, found)
@@ -425,7 +435,7 @@ module ErbCheck
         members = union(s.values[name]) - ["::NilClass"]
         values = s.values.except(name)
         values[name] = type(members) unless members.empty?
-        state(values, s.rendered, s.returned)
+        state(values, s.rendered, s.returned, s.written)
       end
     end
 
@@ -554,13 +564,19 @@ module ErbCheck
       node && (node.is_a?(klass) || node.compact_child_nodes.any? { |child| contains?(child, klass) })
     end
 
-    def state(values = {}, rendered = false, returned = false)
-      State.new(values:, rendered:, returned:)
+    def state(values = {}, rendered = false, returned = false, written = Set.new)
+      State.new(values:, rendered:, returned:, written:)
+    end
+
+    # `written` plus `names`; ALL when either is unbounded (nil names).
+    def wrote(written, names)
+      written == ALL || names.nil? ? ALL : written | names
     end
 
     def merge(states)
       states.group_by { |s| [s.rendered, s.returned] }.map do |(rendered, returned), group|
-        state(join_values(group.map(&:values)), rendered, returned)
+        written = group.map(&:written).reduce { |a, b| a == ALL || b == ALL ? ALL : a | b }
+        state(join_values(group.map(&:values)), rendered, returned, written)
       end
     end
 

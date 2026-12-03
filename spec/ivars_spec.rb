@@ -737,6 +737,7 @@ RSpec.describe "controller ivars" do
         def edit; @note = Order.new; end
         def update
           @note = Order.new
+          @kind = Other.new
           mystery
           redirect_to "/"
         rescue ArgumentError => @error
@@ -745,25 +746,34 @@ RSpec.describe "controller ivars" do
           @order = Order.new
           render :edit
         end
+        def show
+          begin
+            mystery
+          ensure
+            @order = nil
+          end
+        end
         def destroy
           mystery
         rescue StandardError
+          @order = nil
           retry
-        ensure
-          render :gone
         end
         private
-        def set_order; @order = Order.new; @error = Order.new; end
+        def set_order; @order = Order.new; @error = Order.new; @kind = Order.new; end
       end
     RUBY
-    views = { "ivar_orders/edit" => "<%= @order.totl %>\n<%= @note.totl %>\n<%= @error %>\n", "ivar_orders/gone" => "<%= @order.totl %>\n" }
+    views = { "ivar_orders/edit" => "<%= @order.totl %>\n<%= @note.totl %>\n<%= @error %>\n<%= @kind %>\n",
+              "ivar_orders/show" => "<%= @order %>\n", "ivar_orders/destroy" => "<%= @order %>\n" }
     flow_app(controllers, views) do |root, data|
       diagnostics, _, compiler, output = check(root, data)
-      # Both rescues keep the callback's @order; the body may not have written @note yet.
+      # Both rescues keep the callback's @order; the body may already have rewritten @note and @kind, and
+      # `=> @error` replaces @error.
       expect(inferred(compiler, "ivar_orders/edit")).to eq([{ "@order" => "::Order" }])
       expect(diagnostics.map { |d| [d.path.delete_prefix("app/views/"), d.line] }).to eq([["ivar_orders/edit.html.erb", 1]]), output
-      # A retry or an ensure stays unknown.
-      expect(inferred(compiler, "ivar_orders/gone")).to eq([{}])
+      # An ensure or a retry stays unknown.
+      expect(inferred(compiler, "ivar_orders/show")).to eq([{}])
+      expect(inferred(compiler, "ivar_orders/destroy")).to eq([{}])
     end
   end
 end

@@ -113,6 +113,7 @@ ROWS = [
   ("ensure modeled", G+"ivar_flow.rb", "node.ensure_clause || contains?(node, Prism::RetryNode) ? unknown", "contains?(node, Prism::RetryNode) ? unknown", 1),
   ("rescue into an ivar ignored", G+"ivar_flow.rb", "reference && !reference.is_a?(Prism::LocalVariableTargetNode) ? unknown(reference, start) : start", "start", 1),
   ("rescue unknown", G+"ivar_flow.rb", ": rescued(node, active)", ": unknown(node, active)", 1),
+  ("retry modeled", G+"ivar_flow.rb", "node.ensure_clause || contains?(node, Prism::RetryNode) ? unknown", "node.ensure_clause ? unknown", 1),
 ]
 only = sys.argv[1:]
 missed = []

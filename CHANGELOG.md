@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Works with herb 0.12, the first herb with precompiled builds for Ruby 4.1. CI runs on Ruby 4.1.
+
 ## 0.6.1 (2026-12-02)
 
 - Typing controller ivars takes fewer Sorbet runs: each probe pass checks the types the pass before found, instead

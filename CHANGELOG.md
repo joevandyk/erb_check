@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.2 (2026-12-29)
 
 - Works with herb 0.12, the first herb with precompiled builds for Ruby 4.1. CI runs on Ruby 4.1.
 
